@@ -1,0 +1,17 @@
+{
+  "name": "upkeep-render",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Сетевая версия игры upkeep на Node.js + WebSocket (готово к деплою на Render).",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,2574 @@
+<!DOCTYPE html>
+<html lang="ru">
+<!--
+================================================================================
+  ИГРА «upkeep»
+================================================================================
+  КОНЦЕПЦИЯ И ИДЕЯ:
+  Пошаговая браузерная стратегия-головоломка на прямоугольной сетке N × N.
+  Игрок и компьютерные боты (от 1 до 7) начинают со стартовой базы I уровня
+  и по очереди тратят очки ресурсов (AP), чтобы:
+    1) захватывать соседние пустые клетки (1 AP);
+    2) ослаблять и отбирать чужие клетки (1 AP за каждый пункт защиты,
+       затем 1 AP за снятие цвета и 1 AP за захват освободившейся клетки);
+    3) укреплять свои обычные клетки (+1 защиты за 1 AP); базы укреплять
+       НЕЛЬЗЯ — это ключевая фича баланса игры;
+    4) улучшать свои базы до V уровня (цена = текущий уровень базы);
+    5) делить базу максимального V уровня: клик по своей соседней обычной
+       клетке создаёт на ней новую базу I уровня, а уровень исходной базы
+       падает до I (защита на целевой клетке при этом не сохраняется).
+    ВАЖНОЕ УСЛОВИЕ: улучшать базу и строить новую базу рядом с базой V уровня
+    можно только если исходная база окружена со всех сторон (слева, справа,
+    сверху, снизу) клетками своего цвета или препятствиями.
+
+  СВЯЗЬ ТЕРРИТОРИИ (правило снабжения):
+    Каждая захваченная клетка должна быть связана напрямую или по цепочке
+    своих клеток хотя бы с одной своей базой или своей ресурсной клеткой ♣.
+    Если связь оборвалась (враг снял соединяющую клетку, базу или ♣),
+    отрезанные клетки сразу теряют захват и становятся ничейными.
+
+  ОБЛАСТЬ ВИДИМОСТИ (туман войны — для игрока И для ботов):
+    Каждый участник видит квадрат радиуса 2 вокруг каждой своей обычной клетки
+    и квадрат радиуса «1 + уровень базы» вокруг каждой своей базы (по Чебышёву).
+    Боты планируют и выбирают ходы только по своей видимой области.
+    После выбывания игрока или окончания партии для наблюдателя открывается вся карта.
+
+  ОТНОШЕНИЯ (дипломатия между цветами):
+    На старте между каждыми двумя участниками случайно задаётся значение от 0 до +25.
+    Когда атакующий снимает цвет с клетки жертвы, отношение жертвы к атакующему падает:
+      - обычная клетка: -1; лесопилка (♣): -5; база: -(5 + уровень базы * 5).
+    Раз в раунд отрицательные отношения медленно затухают (+1 к нулю),
+    а отношение всех остальных участников к единоличному лидеру по числу
+    клеток падает на -5, только если его отрыв от 2-го места ≥ 10 клеток.
+    Атака на общего врага (к которому у третьего бота отношение ≤ -5) даёт бонус
+    к отношениям (+1 за клетку, +2 за ♣, +4 за базу, максимум +25).
+
+  ЭКОНОМИКА (доход за ход):
+    1 + сумма(2 + уровень базы + число соседних баз и деревьев ♣) за каждую
+    свою базу + число своих клеток с ресурсом ♣.
+
+  РЕЛИКВИИ (альтернативная победа):
+    На поле размещаются 5 уникальных реликвий (4 по углам и 1 в центре, ±2 клетки):
+      - Нож (knife): снятие цвета с клетки без защиты стоит 0 AP;
+      - Таран (ram): уничтожает ВСЮ защиту вражеской клетки за 1 AP;
+      - Стена (wall): снятие цвета с ваших баз и ♣ стоит врагу 5 AP;
+      - Колба (flask): укрепление клетки с деревом ♣ превращает её в базу I ур.;
+      - Кирка (pick): бесплатно ломает соседнюю стену и даёт сразу +1 AP.
+    Участник, контролирующий все 5 реликвий одновременно, немедленно побеждает.
+
+  ПОБЕДА И НАБЛЮДЕНИЕ:
+    Побеждает последний выживший, контролирующий все 5 реликвий или занявший все клетки
+    (кроме стен-препятствий). Если у игрока не осталось клеток, партия не
+    обрывается — боты продолжают сражаться между собой до победы одного из них.
+
+  ПРАВИЛО КОММЕНТИРОВАНИЯ ДЛЯ ВСЕХ РАЗРАБОТЧИКОВ:
+    При любых правках, добавлении новых механик, эвристик ИИ или стилей
+    ОБЯЗАТЕЛЬНО пишите понятные комментарии на русском языке: зачем нужно
+    изменение, какие ограничения оно учитывает и как взаимодействует с другими
+    частями кода. Код должен читаться с нуля человеком, который впервые открыл
+    этот файл и ничего не знает об игре.
+================================================================================
+-->
+<head>
+<meta charset="utf-8">
+<title>upkeep</title>
+<meta name="claude:search" content="Пошаговая браузерная головоломка-стратегия на сетке с выбором размера поля и числа компьютерных соперников разных стратегий. Игроки по очереди тратят ресурсы на захват, ослабление и укрепление клеток, улучшают и делят базы, обходят препятствия, цель — занять всю свободную сетку.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+/* --- Цветовая палитра (светлая тема по умолчанию) ---
+   --p1..--p8 задаются динамически в JS в функции start(), чтобы любой
+   выбранный игроком цвет всегда соответствовал владельцу o1.
+   Символы и подписи на всех занятых клетках (включая жёлтый цвет) белые
+   для полного визуального единообразия. */
+:root{
+  --bg:#f4f4f1;
+  --fg:#1c1c1a;
+  --cell:#e2e2dc;
+  --c1:#2f7de1; /* Синий */
+  --c2:#d9453b; /* Красный */
+  --c3:#2f9a58; /* Зелёный */
+  --c4:#c98a14; /* Жёлтый */
+  --c5:#8a4fd1; /* Фиолетовый */
+  --c6:#1fa3a3; /* Бирюзовый */
+  --c7:#8b5a2b; /* Коричневый */
+  --c8:#d4558f; /* Розовый */
+  --hint:#a9c8f3;
+  --panel:rgba(128,128,120,.09);
+  --border:rgba(128,128,120,.28);
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+
+/* Тёмная тема: подхватывается автоматически из настроек ОС/браузера */
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#1b1b1a;--fg:#ecece8;--cell:#2d2d2b;
+    --c1:#4b92ee;--c2:#e5584d;--c3:#4cb36b;--c4:#dfa12a;
+    --c5:#a173e6;--c6:#36bfbf;--c7:#b07a45;--c8:#e272a8;
+    --hint:#2b4a73;
+    --panel:rgba(255,255,255,.06);--border:rgba(255,255,255,.16);
+  }
+}
+/* Ручное принудительное включение тёмной темы через атрибут data-theme */
+:root[data-theme="dark"]{
+  --bg:#1b1b1a;--fg:#ecece8;--cell:#2d2d2b;
+  --c1:#4b92ee;--c2:#e5584d;--c3:#4cb36b;--c4:#dfa12a;
+  --c5:#a173e6;--c6:#36bfbf;--c7:#b07a45;--c8:#e272a8;
+  --hint:#2b4a73;
+  --panel:rgba(255,255,255,.06);--border:rgba(255,255,255,.16);
+}
+
+/* Базовая типографика и центрирование макета */
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:580px;margin:0 auto;padding:16px;text-align:center}
+h1{font-size:1.3rem;margin:4px 0 12px}
+.ap{font-weight:700;margin-bottom:8px}
+
+/* Строка счёта: только цветные иконки с числом клеток внутри.
+   Порядок иконок слева направо строго соответствует очередности хода.
+   .cur выделяет активного игрока, .out помечает выбывшего (0 клеток). */
+#sc{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-bottom:12px;font-size:.9rem}
+.sc-i{
+  position:relative;min-width:44px;height:36px;padding:0 8px;
+  border-radius:8px;color:#fff;font-size:.98rem;font-weight:700;font-variant-numeric:tabular-nums;
+  text-shadow:0 1px 3px rgba(0,0,0,.62);
+  display:inline-flex;align-items:center;justify-content:center;
+  cursor:default;user-select:none;-webkit-user-select:none;
+  transition:transform .16s ease,opacity .16s ease,box-shadow .16s ease;
+}
+/* Иконки-узоры стратегий ботов на цветных плитках счёта (у игрока — чистая заливка).
+   Агрессор — шеф-нож (широкий изогнутый клинок с пяткой и укороченной рукоятью),
+   осторожный — глаз, универсал — биржевая стрелка роста. */
+.pat-aggro{
+  /* Шеф-нож: обух клинка и верхняя грань рукояти лежат строго на одной прямой
+     от (2,20) через больстер (8.2,15.04) к острию (22,4). */
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff' fill-opacity='0.52'%3E%3Cpath d='M2 20L22 4C20.2 9.8 15.8 14.8 10.6 17.8L8.8 16.0L3.9 21.1C3.3 21.7 2.5 21.6 2.1 21.0L2 20Z'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:center;background-size:33px 33px;
+}
+.pat-safe{
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-opacity='0.58' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 12S5.5 5.5 12 5.5 22.5 12 22.5 12 18.5 18.5 12 18.5 1.5 12 1.5 12z'/%3E%3Ccircle cx='12' cy='12' r='3.3'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:center;background-size:34px 34px;
+}
+.pat-uni{
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-opacity='0.6' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='2.5 17.5 8.5 11.5 13 15.5 21.5 6.5'/%3E%3Cpolyline points='15.5 6.5 21.5 6.5 21.5 12.5'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:center;background-size:33px 33px;
+}
+
+.sc-i.cur{
+  transform:scale(1.16);
+  box-shadow:0 0 0 2.5px var(--bg),0 0 0 4.5px var(--fg);
+  z-index:2;
+}
+.sc-i.out{
+  opacity:.32;
+  filter:grayscale(.55);
+  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.45);
+  text-decoration:line-through;
+}
+
+/* Игровое поле с координатными осями (буквы сверху, цифры слева).
+   Оси живут внутри той же CSS-сетки, что и клетки, поэтому они всегда
+   строго выровнены по строкам и столбцам при любом размере N и ширине экрана. */
+/* Обёртка игрового поля и вертикальной панели реликвий справа */
+#board-row{display:flex;align-items:flex-start;justify-content:center;gap:10px;width:100%}
+#grid{display:grid;gap:var(--gap,4px);flex:1;min-width:0;align-items:stretch}
+/* Вертикальная колонка с 5 иконками реликвий справа от сетки */
+#relic-bar{display:flex;flex-direction:column;gap:7px;flex:none;padding-top:2px}
+.rb-i{
+  width:38px;height:38px;border-radius:9px;
+  display:flex;align-items:center;justify-content:center;
+  font-size:1.15rem;line-height:1;
+  background:var(--panel);border:1.5px solid var(--border);
+  color:var(--fg);opacity:.3;filter:grayscale(1);
+  cursor:default;user-select:none;
+  transition:opacity .2s ease,filter .2s ease,border-color .2s ease,box-shadow .2s ease,transform .15s ease;
+}
+.rb-i.own{
+  opacity:1;filter:none;
+  border-color:#f2c94c;
+  box-shadow:0 0 0 1px rgba(242,201,76,.45),0 0 10px rgba(242,201,76,.28);
+  background:rgba(242,201,76,.14);
+  transform:scale(1.04);
+}
+/* Мини-значки реликвий в 4 углах базы (и значок Стены на клетке ♣) */
+.rc{position:absolute;font-size:var(--rfs,.76rem);font-weight:700;line-height:1;opacity:.96;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.65)}
+.rc.tl{top:1px;left:2px}
+.rc.tr{top:1px;right:2px}
+.rc.bl{bottom:1px;left:2px}
+.rc.br{bottom:1px;right:2px}
+/* Визуальный «сок»: встряска сетки и всплывающие текстовые эффекты */
+@keyframes gridShake{0%,100%{transform:translateX(0)}20%{transform:translateX(-3px)}40%{transform:translateX(3px)}60%{transform:translateX(-2px)}80%{transform:translateX(2px)}}
+#grid.fx-shake{animation:gridShake .28s ease}
+.fx-pop{
+  position:absolute;left:50%;top:10%;transform:translate(-50%,0);
+  font-size:.78rem;font-weight:800;color:#fff;
+  text-shadow:0 1px 3px rgba(0,0,0,.85);pointer-events:none;white-space:nowrap;z-index:20;
+  animation:fxRise .72s ease-out forwards;
+}
+@keyframes fxRise{0%{opacity:1;transform:translate(-50%,4px) scale(.9)}100%{opacity:0;transform:translate(-50%,-26px) scale(1.08)}}
+/* Модальное окно итогов партии с графиком счёта */
+#end-modal{
+  position:fixed;inset:0;z-index:100;
+  background:rgba(12,12,11,.62);backdrop-filter:blur(3px);
+  display:flex;align-items:center;justify-content:center;padding:16px;
+}
+.modal-card{
+  position:relative;width:100%;max-width:460px;
+  background:var(--bg);color:var(--fg);
+  border:1px solid var(--border);border-radius:14px;
+  padding:20px 18px 18px;box-shadow:0 18px 42px rgba(0,0,0,.38);
+  text-align:center;
+}
+.modal-close{
+  position:absolute;top:10px;right:12px;
+  width:30px;height:30px;border-radius:8px;
+  border:0;background:transparent;color:var(--fg);
+  font-size:1.35rem;line-height:1;cursor:pointer;opacity:.7;
+}
+.modal-close:hover{opacity:1;background:var(--panel)}
+.modal-card h2{margin:2px 0 6px;font-size:1.25rem}
+.modal-sub{font-size:.9rem;opacity:.8;margin-bottom:12px}
+#chart-box{position:relative;width:100%;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 8px 6px;box-sizing:border-box}
+#chart-box svg{width:100%;height:auto;display:block;cursor:crosshair}
+#chart-tip{
+  position:absolute;top:12px;pointer-events:none;z-index:5;
+  background:var(--bg);color:var(--fg);border:1px solid var(--border);
+  border-radius:8px;padding:6px 9px;font-size:.76rem;line-height:1.45;
+  box-shadow:0 8px 22px rgba(0,0,0,.3);text-align:left;white-space:nowrap;
+}
+#chart-tip .ct-row{display:flex;align-items:center;gap:6px}
+#chart-tip i{width:8px;height:8px;border-radius:2px;flex:none}
+#chart-leg{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 12px;margin-top:10px;font-size:.82rem}
+#chart-leg span{display:inline-flex;align-items:center;gap:5px}
+#chart-leg i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.modal-btns{display:flex;justify-content:center;gap:10px;margin-top:14px}
+.modal-btns button.b{flex:1;max-width:170px}
+.ax{
+  display:flex;align-items:center;justify-content:center;
+  font-size:var(--afs,.72rem);font-weight:700;opacity:.6;
+  user-select:none;line-height:1;
+}
+
+/* Кнопка-клетка игрового поля */
+.c{
+  position:relative;aspect-ratio:1;border-radius:var(--rad,6px);
+  background:var(--cell);border:0;font-size:var(--fs,1.2rem);
+  cursor:default;color:#fff;padding:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;
+  user-select:none;-webkit-user-select:none;touch-action:manipulation;
+  transition:background .18s ease,color .18s ease,transform .1s ease,box-shadow .18s ease;
+}
+.m{display:block;line-height:1}
+.lv{font-size:var(--lfs,.6rem);font-weight:700;margin-top:1px;display:none}
+.c.is-base .lv{display:block}
+
+/* Цвета владельцев клеток: o0 — нейтральная, o1 — игрок, o2..o8 — боты.
+   Все занятые клетки (включая базы и жёлтый цвет) используют белый текст #fff. */
+.c.o0{color:var(--fg)}
+.c.o1{background:var(--p1);color:#fff}
+.c.o2{background:var(--p2);color:#fff}
+.c.o3{background:var(--p3);color:#fff}
+.c.o4{background:var(--p4);color:#fff}
+.c.o5{background:var(--p5);color:#fff}
+.c.o6{background:var(--p6);color:#fff}
+.c.o7{background:var(--p7);color:#fff}
+.c.o8{background:var(--p8);color:#fff}
+
+/* Непроходимое препятствие (стена): диагональная штриховка */
+.c.wall{background:repeating-linear-gradient(45deg,var(--fg) 0 2px,transparent 2px 7px);opacity:.4;cursor:default}
+/* Туман войны: клетка вне области видимости игрока */
+.c.fog{background:rgba(28,28,26,.22);color:transparent;cursor:default;box-shadow:none}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .c.fog{background:#121211}}
+:root[data-theme="dark"] .c.fog{background:#121211}
+
+/* Курсор-указатель только для клеток, на которые можно нажать прямо сейчас */
+.c.act{cursor:pointer}
+/* Выделение клеток с реликвиями: заметная золотистая рамка и мягкое свечение */
+@keyframes relicGlow{0%,100%{box-shadow:inset 0 0 0 2px #f2c94c}50%{box-shadow:inset 0 0 0 2px #ffe07d,0 0 8px rgba(242,201,76,.45)}}
+.c.is-relic{box-shadow:inset 0 0 0 2px #f2c94c;animation:relicGlow 2.4s ease-in-out infinite}
+/* Подсветка доступных для атаки/захвата клеток */
+.c.can{box-shadow:inset 0 0 0 2px var(--hint)}
+
+/* Подсветка своей клетки рядом с базой V уровня: клик по ней разделит базу */
+.c.can-split{box-shadow:inset 0 0 0 2px rgba(255,255,255,.72)}
+
+/* Подсветка последнего хода (игрока или бота) */
+.c.last{z-index:2;animation:pulse .45s ease-out}
+.c.last::after{content:"";position:absolute;inset:-2px;border-radius:var(--rad,8px);border:2px solid var(--fg);pointer-events:none;opacity:.85}
+@keyframes pulse{0%{transform:scale(1.12)}100%{transform:scale(1)}}
+.c:hover:not(:disabled){transform:scale(.93)}
+.c:disabled{cursor:default}
+
+/* Счётчик защиты в правом верхнем углу обычной укреплённой клетки */
+.d{position:absolute;top:2px;right:3px;font-size:var(--dfs,.7rem);font-weight:700;line-height:1;display:none}
+.c.has-def .d{display:block}
+
+/* Строка статуса под полем */
+#msg{min-height:1.4em;margin:12px 0 8px;font-size:.95rem}
+
+/* Панель кнопок управления: фиксированная сетка 2×2 гарантирует, что
+   интерфейс никогда не «прыгает» и не переносит кнопки при смене текста
+   (например, «Скорость: 1×» -> «Скорость: Мгнов.»). */
+.controls{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+  max-width:360px;
+  margin:0 auto;
+}
+button.b{
+  padding:10px 12px;border-radius:8px;border:1px solid var(--fg);
+  background:transparent;color:var(--fg);font-size:.9rem;
+  cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+button.b:hover:not(:disabled){background:var(--panel)}
+button.b:disabled{opacity:.45;cursor:default}
+button.big{padding:14px 40px;font-size:1.15rem;font-weight:700;background:var(--c1);border-color:var(--c1);color:#fff}
+button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
+
+/* Журнал действий (прокручиваемый список последних ходов) */
+.log-wrap{margin-top:12px;text-align:left;background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.log-head{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;font-size:.78rem;font-weight:700;border-bottom:1px solid var(--border);opacity:.85}
+#log{max-height:160px;overflow-y:auto;padding:4px 10px;font-size:.8rem;line-height:1.45}
+.log-item{display:flex;align-items:center;gap:6px;padding:3px 0;border-bottom:1px solid var(--border)}
+.log-item:last-child{border-bottom:0}
+.log-item .t{font-size:.72rem;opacity:.6;min-width:28px;font-variant-numeric:tabular-nums}
+.log-item i{width:9px;height:9px;border-radius:2px;flex:none}
+.log-empty{padding:6px 0;opacity:.6;font-style:italic}
+
+/* Блок кратких правил под журналом */
+.rules{font-size:.8rem;opacity:.75;margin-top:14px;line-height:1.5;text-align:left}
+
+/* Главное меню */
+.menu-scr{padding-top:34px;max-width:440px;margin:0 auto}
+.menu-scr h1{font-size:1.8rem;margin-bottom:22px}
+.menu-scr h2{font-size:1.25rem;margin:0 0 18px}
+.menu-stack{display:flex;flex-direction:column;gap:12px;max-width:290px;margin:0 auto}
+.menu-stack .b{width:100%}
+.back-btn{margin-top:12px;opacity:.8}
+.room-box{
+  margin:10px auto 14px;padding:10px 14px;max-width:340px;
+  background:var(--panel);border:1px solid var(--border);border-radius:10px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.room-code{font-family:ui-monospace,monospace;font-size:1.15rem;font-weight:800;letter-spacing:.08em}
+.net-note{font-size:.76rem;opacity:.7;max-width:340px;margin:8px auto 12px;line-height:1.4}
+#n-slots{display:flex;flex-direction:column;gap:7px;max-width:380px;margin:8px auto 12px}
+.n-slot{
+  display:grid;grid-template-columns:22px 1fr 1fr 1fr;gap:6px;align-items:center;
+  padding:6px 8px;background:var(--panel);border:1px solid var(--border);border-radius:8px;font-size:.82rem;
+}
+.n-slot select{font-size:.82rem;padding:5px 6px;border-radius:6px;width:100%;min-width:0}
+.n-dot{width:18px;height:18px;border-radius:5px}
+.join-inp{
+  font-family:ui-monospace,monospace;font-size:1.1rem;text-align:center;letter-spacing:.08em;
+  text-transform:uppercase;padding:10px 12px;border-radius:8px;
+  border:1px solid var(--fg);background:var(--bg);color:var(--fg);width:100%;box-sizing:border-box;
+}
+#join-msg{min-height:1.3em;font-size:.85rem;margin:6px 0 0;opacity:.85}
+.opt{display:flex;justify-content:space-between;align-items:center;max-width:310px;margin:0 auto 14px;font-size:1rem}
+/* Строки с чекбоксами повторяют раскладку .opt (подпись слева, элемент справа).
+   Сам чекбокс выполнен в едином тёмном стиле с белой галочкой. */
+.chk{cursor:pointer;user-select:none;font-size:1rem}
+.chk input[type="checkbox"]{
+  appearance:none;-webkit-appearance:none;
+  width:22px;height:22px;margin:0;flex:none;cursor:pointer;
+  border-radius:6px;
+  background:#2a2a28;
+  border:1.5px solid #555550;
+  display:grid;place-content:center;
+  transition:background .15s ease,border-color .15s ease;
+}
+.chk input[type="checkbox"]::before{
+  content:"";width:10px;height:6px;
+  border-left:2.2px solid #fff;border-bottom:2.2px solid #fff;
+  transform:translateY(-1px) rotate(-45deg) scale(0);
+  transition:transform .12s ease-out;
+}
+.chk input[type="checkbox"]:checked{
+  background:#1c1c1a;
+  border-color:#8a8a84;
+}
+.chk input[type="checkbox"]:checked::before{
+  transform:translateY(-1px) rotate(-45deg) scale(1);
+}
+.chk input[type="checkbox"]:hover{
+  border-color:var(--fg);
+}
+.sw{width:34px;height:34px;border-radius:8px;border:3px solid transparent;margin:0;cursor:pointer;padding:0}
+.sw.sel{border-color:var(--fg)}
+#cols{display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:6px;width:154px;flex:none;min-height:74px}
+select{font-size:1rem;padding:8px 10px;border-radius:8px;border:1px solid var(--fg);background:var(--bg);color:var(--fg)}
+</style>
+</head>
+<body>
+
+<!-- ЭКРАН 1А: Стартовое меню (Одиночная / Сетевая игра) -->
+<main id="menu-home" class="menu-scr">
+  <h1>upkeep</h1>
+  <div class="menu-stack">
+    <button class="b big" id="go-solo">Одиночная игра</button>
+    <button class="b" id="go-net" style="padding:12px 24px;font-size:1.02rem">Сетевая игра</button>
+  </div>
+</main>
+
+<!-- ЭКРАН 1Б: Настройка одиночной игры -->
+<main id="menu-solo" class="menu-scr" style="display:none">
+  <h1>upkeep</h1>
+  <div class="opt">
+    <label for="sz">Размер сетки</label>
+    <select id="sz">
+      <option value="5">5 × 5</option>
+      <option value="6">6 × 6</option>
+      <option value="7">7 × 7</option>
+      <option value="8" selected>8 × 8</option>
+      <option value="9">9 × 9</option>
+      <option value="10">10 × 10</option>
+      <option value="12">12 × 12</option>
+      <option value="14">14 × 14</option>
+      <option value="16">16 × 16</option>
+    </select>
+  </div>
+  <div class="opt">
+    <label for="bt">Количество ботов</label>
+    <select id="bt">
+      <option value="1">1</option>
+      <option value="2">2</option>
+      <option value="3" selected>3</option>
+      <option value="4">4</option>
+      <option value="5">5</option>
+      <option value="6">6</option>
+      <option value="7">7</option>
+    </select>
+  </div>
+  <div class="opt" style="align-items:flex-start">
+    <span style="line-height:34px">Ваш цвет</span>
+    <span id="cols"></span>
+  </div>
+  <button class="b big" id="play" style="margin:6px 0 18px">Играть</button>
+  <label class="opt chk" for="opt-not"><span>Показывать нотацию</span><input type="checkbox" id="opt-not"></label>
+  <label class="opt chk" for="opt-log"><span>Показывать логи</span><input type="checkbox" id="opt-log"></label>
+  <button class="b back-btn" id="solo-back">Назад</button>
+</main>
+
+<!-- ЭКРАН 1В: Выбор режима сетевой игры -->
+<main id="menu-net" class="menu-scr" style="display:none">
+  <h1>upkeep</h1>
+  <h2>Сетевая игра</h2>
+  <div class="menu-stack">
+    <button class="b big" id="go-net-create">Создать новую</button>
+    <button class="b" id="go-net-join" style="padding:12px 24px;font-size:1.02rem">Присоединиться по коду</button>
+    <button class="b back-btn" id="net-back">Назад</button>
+  </div>
+</main>
+
+<!-- ЭКРАН 1Г: Создание сетевой комнаты -->
+<main id="menu-net-create" class="menu-scr" style="display:none">
+  <h1>upkeep</h1>
+  <h2>Создание комнаты</h2>
+  <div class="room-box">
+    <div><div style="font-size:.72rem;opacity:.65;text-align:left">Код для подключения</div><div class="room-code" id="room-code">UPK-0000</div></div>
+    <button class="b" id="copy-code" style="padding:7px 12px;font-size:.82rem">Копировать</button>
+  </div>
+  <div class="opt">
+    <label for="n-sz">Размер сетки</label>
+    <select id="n-sz">
+      <option value="5">5 × 5</option>
+      <option value="6">6 × 6</option>
+      <option value="7">7 × 7</option>
+      <option value="8" selected>8 × 8</option>
+      <option value="9">9 × 9</option>
+      <option value="10">10 × 10</option>
+      <option value="12">12 × 12</option>
+      <option value="14">14 × 14</option>
+      <option value="16">16 × 16</option>
+    </select>
+  </div>
+  <div class="opt">
+    <label for="n-pl">Количество игроков</label>
+    <select id="n-pl">
+      <option value="2">2</option>
+      <option value="3">3</option>
+      <option value="4" selected>4</option>
+      <option value="5">5</option>
+      <option value="6">6</option>
+      <option value="7">7</option>
+      <option value="8">8</option>
+    </select>
+  </div>
+  <div id="n-slots"></div>
+  <div class="net-note" id="net-status">Локальное лобби: для реальной игры по интернету потребуется подключить WebSocket-сервер.</div>
+  <div class="menu-stack">
+    <button class="b big" id="net-start">Запустить игру</button>
+    <button class="b back-btn" id="net-create-back">Назад</button>
+  </div>
+</main>
+
+<!-- ЭКРАН 1Д: Присоединение к комнате по коду -->
+<main id="menu-net-join" class="menu-scr" style="display:none">
+  <h1>upkeep</h1>
+  <h2>Присоединиться по коду</h2>
+  <div class="menu-stack">
+    <input class="join-inp" id="join-code" placeholder="UPK-1234" maxlength="10">
+    <button class="b big" id="join-go">Присоединиться</button>
+    <div id="join-msg"></div>
+    <div class="net-note">Локальная проверка кода (в рамках этой сессии браузера). Для настоящей сети потребуется сервер комнат.</div>
+    <button class="b back-btn" id="net-join-back">Назад</button>
+  </div>
+</main>
+
+<!-- ЭКРАН 2: Игровое поле, управление, журнал действий и правила -->
+<main id="game" style="display:none">
+  <h1>upkeep</h1>
+  <div class="ap">Ход <span id="trn">1</span> · Ресурсы: <span id="ap">4</span></div>
+  <div id="sc"></div>
+  <div id="board-row">
+    <div id="grid"></div>
+    <div id="relic-bar" aria-label="Реликвии"></div>
+  </div>
+  <div id="msg"></div>
+  <div class="controls">
+    <button class="b" id="end">Закончить ход</button>
+    <button class="b" id="spd">Скорость: 1×</button>
+    <button class="b" id="new">Новая игра</button>
+    <button class="b" id="tomenu">В меню</button>
+  </div>
+  <div class="log-wrap" id="log-wrap" style="display:none">
+    <div class="log-head"><span>Журнал действий</span><span id="logc">0</span></div>
+    <div id="log"><div class="log-empty">Пока нет ходов.</div></div>
+  </div>
+  <div class="rules" id="rules"></div>
+</main>
+
+<!-- МОДАЛЬНОЕ ОКНО ИТОГОВ ПАРТИИ С ГРАФИКОМ СЧЁТА -->
+<div id="end-modal" style="display:none" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <button class="modal-close" id="m-close" title="Закрыть">×</button>
+    <h2 id="m-title">Игра окончена</h2>
+    <div class="modal-sub" id="m-sub"></div>
+    <div id="chart-box"></div>
+    <div id="chart-leg"></div>
+    <div class="modal-btns">
+      <button class="b" id="m-new">Начать заново</button>
+      <button class="b" id="m-menu">Меню</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================================================================
+   1. КОНСТАНТЫ И ГЛОБАЛЬНОЕ СОСТОЯНИЕ ИГРЫ
+   ----------------------------------------------------------------------------
+   ВАЖНО: При добавлении новых параметров или стратегий обязательно описывайте
+   назначение каждого поля в комментариях, чтобы баланс оставался прозрачным.
+   ============================================================================ */
+
+let N = 8;        // Размер стороны квадратной сетки (N × N клеток)
+let BOTS = 3;     // Число компьютерных соперников (1..7)
+let PL = 4;       // Общее число участников (1 игрок + BOTS)
+let STR = [];     // Массив ключей стратегий для каждого бота: STR[o - 2]
+
+// Читаемые названия цветов, соответствующие CSS-переменным --c1..--c8
+const COLN = ['', 'Синий', 'Красный', 'Зелёный', 'Жёлтый', 'Фиолетовый', 'Бирюзовый', 'Коричневый', 'Розовый'];
+let NAMES = ['', 'Вы', 'Красный', 'Зелёный', 'Жёлтый'];
+let PC = 1;       // Индекс цвета, выбранного игроком в главном меню (1..PL)
+
+/* Архетипы поведения ИИ (веса эвристики):
+   cp  — штраф за стоимость/защиту цели (чем выше, тем осторожнее бот);
+   up  — желание улучшать базы до V уровня;
+   split — базовый приоритет деления базы V уровня на новую базу I уровня
+           (выше у универсала, чуть ниже у осторожного, умеренный у агрессора);
+   splitMin — минимальный порог оценки для деления базы V уровня;
+   atk — бонус к атаке чужих клеток (отрицательный = предпочитает пустые);
+   base/tree — ценность захвата чужой/нейтральной базы и ресурсной клетки ♣;
+   fw  — вес числа соседних врагов при укреплении границы;
+   fd  — штраф за уже существующий уровень защиты на клетке;
+   ft  — бонус к укреплению клетки с ресурсом ♣;
+   fb  — бонус к укреплению клетки, соседней со своей базой;
+   fth — минимальный порог оценки, при котором бот вообще решит укреплять клетку;
+   calmDefCap — максимум защиты, который оборонительный бот может построить
+                на важной клетке (♣ или возле базы), даже если врагов рядом нет. */
+const S = {
+  aggro: {
+    cp: 0.5, up: 0.6, split: 2.8, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
+    fw: 0.8, fd: 1.1, ft: 2.2, fb: 2.0, fth: 0.8, calmDefCap: 1, maxDef: 4,
+    defBaseUrg: 5.5, defTreeUrg: 2.0, closeRing: 6.0,
+    d: 'агрессор (рвётся к базам и ♣)'
+  },
+  safe: {
+    cp: 1.6, up: 2.6, split: 4.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
+    fw: 2.2, fd: 0.55, ft: 6.5, fb: 6.0, fth: 0.05, calmDefCap: 3, maxDef: 7,
+    defBaseUrg: 9.5, defTreeUrg: 4.2, closeRing: 10.5,
+    d: 'осторожный (укрепляет ♣, окружение баз и бережёт ресурсы)'
+  },
+  uni: {
+    cp: 0.8, up: 4.4, split: 5.8, splitMin: 1.5, atk: 0, base: 13, tree: 2,
+    fw: 1.4, fd: 0.75, ft: 4.0, fb: 3.4, fth: 0.15, calmDefCap: 2, maxDef: 5,
+    defBaseUrg: 7.8, defTreeUrg: 3.0, closeRing: 8.8,
+    d: 'универсал (упор на экономику и развитие баз)'
+  }
+};
+
+/* Пресеты скорости хода ботов (в миллисекундах).
+   step  — пауза между отдельными кликами одного бота;
+   start — пауза перед началом хода следующего бота;
+   round — пауза перед новым раундом в режиме наблюдения (когда игрок выбыл). */
+const SPEEDS = [
+  { label: '1×',     step: 200, start: 300, round: 120 },
+  { label: '3×',     step: 60,  start: 90,  round: 40  },
+  { label: 'Мгнов.', step: 0,   start: 0,   round: 20  }
+];
+let spdIdx = 0;
+
+let g;              // Массив состояния всех клеток поля (длина N*N)
+let rel = [];       // Матрица отношений rel[жертва][атакующий], на старте везде 0
+let holdTimer = null, holdInterval = null, holdMode = null, holdIdx = -1; // Таймеры зажатия клетки
+let cells = [];     // Кэш DOM-элементов кнопок клеток для обновления без пересоздания
+let ap;             // Оставшиеся очки ресурсов (AP) у игрока в текущем ходу
+let over = false;   // Флаг окончания партии (остался 1 победитель)
+let playerOut = false; // Флаг: игрок выбыл, но боты продолжают доигрывать партию
+let busy = false;   // Флаг: сейчас ходят боты, клики игрока заблокированы
+let gid = 0;        // Идентификатор партии (защита от старых setTimeout при рестарте)
+let turn = 1;       // Текущий номер раунда (хода)
+let activeOwner = 1; // Чей сейчас ход (1 = игрок, 2..PL = бот) для подсветки в счёте
+let lastIdx = -1;   // Индекс клетки последнего действия (для анимации подсветки)
+let showNotation = false; // Показывать ли оси координат (A–P, 1–16) вокруг сетки
+let showLogs = false;     // Показывать ли панель журнала действий под игрой
+let scoreHistory = []; // История счёта по раундам для графика в модалке итогов
+let audioCtx = null;   // Лениво инициализируемый AudioContext для процедурных звуков
+let logs = [];      // Последние записи журнала действий (новые в начале)
+let totalLogs = 0;  // Общий счётчик всех событий в текущей партии
+let activeRelicKeys = [];              // Реликвии, реально размещённые на текущей карте
+let totalRelics = 5;                   // Сколько реликвий нужно для победы на текущей карте
+let customNetConfig = null;            // Настройки слотов из лобби сетевой игры (если запущено оттуда)
+const MAX_LOGS = 80; // Лимит хранимых строк в журнале, чтобы DOM не разрастался
+
+const $ = id => document.getElementById(id);
+const ROM = ['', 'I', 'II', 'III', 'IV', 'V']; // Римские цифры уровней баз
+const MAXL = 5; // Максимальный уровень базы (при нём её можно разделить на две базы I уровня)
+
+/* Словарь из 5 уникальных реликвий на карте */
+const RELIC_KEYS = ['knife', 'ram', 'wall', 'flask', 'pick'];
+const RELICS = {
+  knife: { sym: '†', name: 'Нож',   desc: 'снятие цвета без защиты бесплатно (0 AP)' },
+  ram:   { sym: '⛨', name: 'Таран', desc: 'уничтожает всю защиту врага за 1 AP' },
+  wall:  { sym: '⊞', name: 'Стена', desc: 'снятие цвета с ваших баз и ♣ стоит 5 AP' },
+  flask: { sym: '⚗', name: 'Колба', desc: 'укрепление дерева ♣ превращает его в базу I' },
+  pick:  { sym: '⛏', name: 'Кирка', desc: 'бесплатно ломает стену и даёт сразу +1 AP' }
+};
+
+/* Проверяет, владеет ли участник who реликвией key. */
+function hasRelic(who, key) {
+  return who > 0 && g.some(t => t.o === who && t.relic === key);
+}
+
+/* Подсчитывает число реликвий под контролем участника who. */
+function countRelics(who) {
+  return g.filter(t => t.o === who && t.relic).length;
+}
+
+/* ============================================================================
+   2. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ГЕОМЕТРИИ И ПРАВИЛ
+   ============================================================================ */
+
+/* Возвращает индексы ортогональных соседей клетки i (вверх, вниз, влево, вправо). */
+function nb(i) {
+  const r = i / N | 0, c = i % N, o = [];
+  if (r > 0) o.push(i - N);
+  if (r < N - 1) o.push(i + N);
+  if (c > 0) o.push(i - 1);
+  if (c < N - 1) o.push(i + 1);
+  return o;
+}
+
+/* Расстояние Чебышёва между двумя клетками (используется при расстановке баз и ♣). */
+function cheb(a, b) {
+  return Math.max(Math.abs((a / N | 0) - (b / N | 0)), Math.abs(a % N - b % N));
+}
+
+/* Переводит индекс клетки в шахматную координату (например, 0 -> "A1", 9 -> "B2"). */
+function coord(i) {
+  return String.fromCharCode(65 + (i % N)) + ((i / N | 0) + 1);
+}
+
+/* Проверяет обязательное условие окружения базы: все ортогональные соседи
+   (слева, справа, сверху, снизу) принадлежат тому же владельцу who или являются стеной. */
+function isBaseSurrounded(baseIdx, who) {
+  return nb(baseIdx).every(j => g[j].o === who || g[j].wall);
+}
+
+/* Ищет соседнюю с клеткой i окружённую базу владельца who максимального (V) уровня.
+   Возвращает индекс такой базы или -1, если подходящей базы нет. */
+function findMaxBaseNeighbor(i, who) {
+  for (const j of nb(i)) {
+    const t = g[j];
+    if (t.o === who && t.base && t.lvl === MAXL && isBaseSurrounded(j, who)) return j;
+  }
+  return -1;
+}
+
+/* Проверяет, сработает ли механика деления базы при клике по клетке i. */
+function canSplitBase(i, who) {
+  const t = g[i];
+  return !t.wall && t.o === who && !t.base && findMaxBaseNeighbor(i, who) !== -1;
+}
+
+/* Стоимость действия на клетке i для игрока who с учётом реликвий:
+   - кирка: освободить стену стоит 0 AP;
+   - стена (у врага): снятие цвета с его базы или ♣ стоит 5 AP;
+   - нож: снятие цвета с вражеской клетки без защиты стоит 0 AP;
+   - улучшение своей базы стоит столько, каков её текущий уровень. */
+function cost(i, who) {
+  const t = g[i];
+  if (t.wall) return hasRelic(who, 'pick') ? 0 : 99;
+  if (t.o === who && t.base) return t.lvl;
+  if (t.o !== 0 && t.o !== who && t.def === 0) {
+    if ((t.base || t.tree) && hasRelic(t.o, 'wall')) return 5;
+    if (hasRelic(who, 'knife')) return 0;
+  }
+  return 1;
+}
+
+/* Может ли игрок who выполнить действие на клетке i прямо сейчас. */
+function canAct(i, who) {
+  const t = g[i];
+  if (t.wall) return hasRelic(who, 'pick') && nb(i).some(j => g[j].o === who);
+  // Свою базу можно улучшать только если она ниже V уровня и полностью окружена
+  if (t.o === who) return t.base ? (t.lvl < MAXL && isBaseSurrounded(i, who)) : true;
+  return nb(i).some(j => g[j].o === who);
+}
+
+/* Подсчёт числа клеток, принадлежащих владельцу o. */
+function cnt(o) { return g.filter(t => t.o === o).length; }
+
+/* Число всех проходимых (не стен) клеток на карте. */
+function M() { return g.filter(t => !t.wall).length; }
+
+/* Список идентификаторов всех ботов: [2, 3, ..., PL]. */
+function bots() { return Array.from({ length: BOTS }, (_, k) => k + 2); }
+
+/* Список живых участников (игрок + боты), у которых осталась хотя бы 1 клетка. */
+function alivePlayers() {
+  const res = [];
+  for (let o = 1; o <= PL; o++) if (cnt(o) > 0) res.push(o);
+  return res;
+}
+
+/* Расчёт дохода ресурсов (AP) за ход:
+   1 базовый + (2 + уровень базы + число соседних баз и деревьев ♣) за каждую
+   свою базу + 1 за каждую свою клетку с ♣. */
+function apFor(who) {
+  let income = 1;
+  for (let i = 0; i < g.length; i++) {
+    const t = g[i];
+    if (t.o !== who) continue;
+    if (t.base) {
+      const adjBonus = nb(i).filter(j => g[j].base || g[j].tree).length;
+      income += 2 + t.lvl + adjBonus;
+    }
+    if (t.tree) income += 1;
+  }
+  return income;
+}
+
+/* Вычисляет множество клеток, видимых участнику who (туман войны):
+   1) квадрат радиуса 2 вокруг каждой своей обычной клетки;
+   2) квадрат радиуса «1 + уровень базы» вокруг каждой своей базы.
+   Для наблюдателя (когда игрок выбыл или партия окончена) возвращает null (видна вся карта). */
+function getVisibleSet(who = 1) {
+  if (who === 1 && (playerOut || over)) return null;
+  const vis = new Set();
+  for (let i = 0; i < g.length; i++) {
+    const t = g[i];
+    // Реликвии всегда видны всем с самого старта (туман войны на них не действует)
+    if (t.relic) vis.add(i);
+    if (t.o !== who) continue;
+    const rad = t.base ? 1 + t.lvl : 2;
+    const r0 = i / N | 0, c0 = i % N;
+    const rMin = Math.max(0, r0 - rad), rMax = Math.min(N - 1, r0 + rad);
+    const cMin = Math.max(0, c0 - rad), cMax = Math.min(N - 1, c0 + rad);
+    for (let r = rMin; r <= rMax; r++) {
+      for (let c = cMin; c <= cMax; c++) {
+        vis.add(r * N + c);
+      }
+    }
+  }
+  return vis;
+}
+
+/* ============================================================================
+   3. ЖУРНАЛ ДЕЙСТВИЙ (ЛОГ)
+   ============================================================================ */
+
+/* --- ПРОЦЕДУРНЫЕ ЗВУКИ И ВИЗУАЛЬНЫЙ «СОК» --- */
+function playSfx(type) {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    const beep = (freq, dur, wave = 'sine', vol = 0.06, slideTo = 0, delay = 0) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = wave;
+      osc.frequency.setValueAtTime(freq, now + delay);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + delay + dur);
+      gain.gain.setValueAtTime(vol, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now + delay); osc.stop(now + delay + dur + 0.01);
+    };
+    if (type === 'take') beep(420, 0.08, 'sine', 0.045, 520);
+    else if (type === 'fort') beep(220, 0.07, 'triangle', 0.05, 160);
+    else if (type === 'def') beep(180, 0.09, 'sawtooth', 0.03, 95);
+    else if (type === 'strip') beep(260, 0.12, 'triangle', 0.05, 120);
+    else if (type === 'up') { beep(440, 0.09, 'sine', 0.05); beep(587, 0.12, 'sine', 0.05, 0, 0.06); }
+    else if (type === 'split' || type === 'alchemy') { beep(392, 0.1, 'triangle', 0.055); beep(523, 0.12, 'triangle', 0.055, 0, 0.06); beep(659, 0.16, 'sine', 0.05, 0, 0.12); }
+    else if (type === 'mine') { beep(780, 0.06, 'square', 0.025, 520); beep(980, 0.09, 'sine', 0.035, 0, 0.05); }
+    else if (type === 'relic') { beep(523, 0.1, 'sine', 0.055); beep(659, 0.1, 'sine', 0.055, 0, 0.07); beep(784, 0.18, 'sine', 0.06, 0, 0.14); }
+    else if (type === 'win') { [523, 659, 784, 1046].forEach((f, idx) => beep(f, 0.2, 'sine', 0.055, 0, idx * 0.09)); }
+    else if (type === 'lose') { [330, 294, 247].forEach((f, idx) => beep(f, 0.22, 'triangle', 0.05, 0, idx * 0.12)); }
+  } catch (_) {}
+}
+
+/* Короткая всплывающая надпись прямо над клеткой i */
+function spawnPop(i, text, color = '#fff') {
+  const c = cells[i];
+  if (!c || c.b.classList.contains('fog')) return;
+  const el = document.createElement('span');
+  el.className = 'fx-pop';
+  el.textContent = text;
+  el.style.color = color;
+  c.b.appendChild(el);
+  setTimeout(() => el.remove(), 740);
+}
+
+/* Короткая встряска сетки для ощутимых ударов (снос базы, таран, отрыв территории) */
+function shakeGrid() {
+  const gr = $('grid');
+  gr.classList.remove('fx-shake');
+  void gr.offsetWidth;
+  gr.classList.add('fx-shake');
+}
+
+/* Записывает снимок счёта всех участников для итогового графика */
+function recordScores() {
+  const row = [0];
+  for (let o = 1; o <= PL; o++) row.push(cnt(o));
+  const last = scoreHistory[scoreHistory.length - 1];
+  if (last && last.t === turn) { last.s = row; return; }
+  scoreHistory.push({ t: turn, s: row });
+}
+
+/* Открывает модальное окно итогов с SVG-графиком счёта всех игроков */
+function showEndModal(titleText, subText) {
+  $('m-title').textContent = titleText;
+  $('m-sub').textContent = subText;
+
+  const W = 400, H = 190, padL = 32, padR = 14, padT = 14, padB = 24;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const pts = scoreHistory.length ? scoreHistory : [{ t: 1, s: [0, ...Array.from({ length: PL }, (_, k) => cnt(k + 1))] }];
+  let maxY = 4;
+  for (const p of pts) for (let o = 1; o <= PL; o++) if (p.s[o] > maxY) maxY = p.s[o];
+  const maxIdx = Math.max(1, pts.length - 1);
+  const xOf = idx => padL + (pts.length === 1 ? pw / 2 : (idx / maxIdx) * pw);
+  const yOf = val => padT + ph - (val / maxY) * ph;
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  // Горизонтальная сетка и подписи оси Y
+  for (let s = 0; s <= 4; s++) {
+    const v = Math.round((maxY * s) / 4);
+    const y = yOf(v).toFixed(1);
+    svg += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="currentColor" stroke-opacity="0.14" stroke-width="1"/>`;
+    svg += `<text x="${padL - 5}" y="${+y + 3}" text-anchor="end" font-size="10" fill="currentColor" fill-opacity="0.6">${v}</text>`;
+  }
+  // Подписи оси X (первый и последний раунды)
+  svg += `<text x="${padL}" y="${H - 6}" text-anchor="start" font-size="10" fill="currentColor" fill-opacity="0.6">Х${pts[0].t}</text>`;
+  if (pts.length > 1) {
+    svg += `<text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="currentColor" fill-opacity="0.6">Х${pts[pts.length - 1].t}</text>`;
+  }
+  // Линии счёта каждого участника
+  for (let o = 1; o <= PL; o++) {
+    const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xOf(idx).toFixed(1)},${yOf(p.s[o]).toFixed(1)}`).join(' ');
+    svg += `<path d="${d}" fill="none" stroke="var(--p${o})" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const lp = pts[pts.length - 1];
+    svg += `<circle cx="${xOf(pts.length - 1).toFixed(1)}" cy="${yOf(lp.s[o]).toFixed(1)}" r="3.2" fill="var(--p${o})"/>`;
+  }
+  // Вертикальная направляющая линия при наведении курсора
+  svg += `<line id="ch-line" x1="0" y1="${padT}" x2="0" y2="${padT + ph}" stroke="currentColor" stroke-opacity="0.4" stroke-dasharray="3 3" stroke-width="1.2" style="display:none"/>`;
+  svg += '</svg>';
+  const box = $('chart-box');
+  box.innerHTML = svg + '<div id="chart-tip" style="display:none"></div>';
+
+  const svgEl = box.querySelector('svg');
+  const lineEl = $('ch-line');
+  const tipEl = $('chart-tip');
+  const handleHover = e => {
+    const rect = svgEl.getBoundingClientRect();
+    const mx = ((e.clientX - rect.left) / rect.width) * W;
+    const relX = Math.max(0, Math.min(1, (mx - padL) / pw));
+    const idx = pts.length === 1 ? 0 : Math.round(relX * (pts.length - 1));
+    const hx = xOf(idx);
+    lineEl.setAttribute('x1', hx.toFixed(1));
+    lineEl.setAttribute('x2', hx.toFixed(1));
+    lineEl.style.display = '';
+
+    const snap = pts[idx];
+    const rows = Array.from({ length: PL }, (_, k) => k + 1)
+      .map(o => ({ o, v: snap.s[o] }))
+      .sort((a, b) => b.v - a.v)
+      .map(r => `<div class="ct-row"><i style="background:var(--p${r.o})"></i><span>${NAMES[r.o]}: <b>${r.v}</b></span></div>`)
+      .join('');
+    tipEl.innerHTML = `<div style="font-weight:700;margin-bottom:2px">Ход ${snap.t}</div>${rows}`;
+    tipEl.style.display = '';
+    // Размещаем подсказку справа или слева от курсора, чтобы не выходила за края графика
+    const px = (hx / W) * rect.width;
+    if (px > rect.width * 0.56) {
+      tipEl.style.left = '';
+      tipEl.style.right = (rect.width - px + 14) + 'px';
+    } else {
+      tipEl.style.right = '';
+      tipEl.style.left = (px + 14) + 'px';
+    }
+  };
+  svgEl.onpointermove = handleHover;
+  svgEl.onpointerleave = () => { lineEl.style.display = 'none'; tipEl.style.display = 'none'; };
+
+  $('chart-leg').innerHTML = Array.from({ length: PL }, (_, k) => k + 1)
+    .map(o => `<span><i style="background:var(--p${o})"></i>${NAMES[o]}: <b>${cnt(o)}</b></span>`)
+    .join('');
+
+  $('end-modal').style.display = 'flex';
+}
+
+/* Обновляет правую панель из 5 иконок реликвий (подсвечены только те, что у игрока). */
+function renderRelicBar() {
+  const bar = $('relic-bar');
+  if (!bar) return;
+  bar.innerHTML = activeRelicKeys.map(key => {
+    const rk = RELICS[key];
+    const cell = g.find(t => t.relic === key);
+    const owner = cell ? cell.o : 0;
+    const isOwn = owner === 1;
+    const status = isOwn ? 'у вас' : owner > 1 ? `у ${NAMES[owner].toLowerCase()}` : 'свободна';
+    const title = `${rk.name} (${status}): ${rk.desc}`;
+    return `<div class="rb-i${isOwn ? ' own' : ''}" title="${title}">${rk.sym}</div>`;
+  }).join('');
+}
+
+/* Добавляет запись в начало журнала и обновляет отображение. */
+function addLog(who, text) {
+  totalLogs++;
+  logs.unshift({ t: turn, who, text });
+  if (logs.length > MAX_LOGS) logs.length = MAX_LOGS;
+  renderLog();
+}
+
+/* Перерисовывает список записей журнала. */
+function renderLog() {
+  if (!showLogs) return;
+  $('logc').textContent = totalLogs;
+  const el = $('log');
+  if (!logs.length) {
+    el.innerHTML = '<div class="log-empty">Пока нет ходов.</div>';
+    return;
+  }
+  el.innerHTML = logs.map(e =>
+    `<div class="log-item"><span class="t">Х${e.t}</span>${e.who ? `<i style="background:var(--p${e.who})"></i>` : ''}<span>${e.text}</span></div>`
+  ).join('');
+}
+
+/* Формирует понятную строку описания действия для журнала. */
+function describeAction(who, i, r, prevOwner, srcIdx) {
+  const t = g[i], xy = coord(i), name = who === 1 ? 'Вы' : NAMES[who];
+  if (r === 'up') return `${name}: база ${xy} улучшена до ${ROM[t.lvl]}`;
+  if (r === 'split') return `${name}: база ${coord(srcIdx)} разделена → новая база I на ${xy}`;
+  if (r === 'alchemy') return `${name}: колба превратила ♣ ${xy} в базу I`;
+  if (r === 'mine') return `${name}: кирка сломала стену ${xy} (+1 AP)`;
+  if (r === 'fort') return `${name}: укрепление ${xy} (защита ${t.def})`;
+  if (r === 'def') return `${name}: защита ${xy} снижена до ${t.def}`;
+  if (r === 'strip') {
+    const from = NAMES[prevOwner] ? ` у ${NAMES[prevOwner].toLowerCase()}` : '';
+    return t.base
+      ? `${name}: база ${xy} освобождена${from} (ур. ${ROM[t.lvl]})`
+      : `${name}: клетка ${xy} освобождена${from}`;
+  }
+  if (t.base) return `${name}: захвачена база ${xy} (ур. ${ROM[t.lvl]})`;
+  if (t.tree) return `${name}: захвачен ресурс ♣ ${xy}`;
+  return `${name}: захват ${xy}`;
+}
+
+/* ============================================================================
+   4. ПОСТРОЕНИЕ И ОБНОВЛЕНИЕ ИГРОВОГО ПОЛЯ (DOM)
+   ============================================================================ */
+
+/* Создаёт сетку (N+1)×(N+1) с буквенными подписями столбцов сверху и
+   числовыми подписями строк слева. Кнопки клеток создаются один раз за партию
+   и сохраняются в cells[], чтобы при обновлениях работали плавные CSS-переходы. */
+function buildGrid() {
+  const el = $('grid');
+  el.innerHTML = '';
+  cells = [];
+
+  // Адаптивные размеры шрифтов, отступов и скруглений под плотность поля
+  const axW = N >= 12 ? '18px' : '22px';
+  const gap = N >= 14 ? '2px' : N >= 10 ? '3px' : '4px';
+  const fs = N <= 6 ? '1.35rem' : N <= 8 ? '1.15rem' : N <= 10 ? '.95rem' : N <= 12 ? '.8rem' : N <= 14 ? '.68rem' : '.58rem';
+  const lfs = N <= 8 ? '.58rem' : N <= 10 ? '.5rem' : N <= 12 ? '.44rem' : '.38rem';
+  const dfs = N <= 8 ? '.68rem' : N <= 12 ? '.54rem' : '.44rem';
+  const afs = N <= 10 ? '.72rem' : '.62rem';
+  const rad = N <= 10 ? '6px' : '4px';
+
+  // Расширяем контейнер игры с учётом правой панели реликвий
+  $('game').style.maxWidth = N >= 14 ? '680px' : '580px';
+  el.style.setProperty('--rfs', N <= 8 ? '.78rem' : N <= 10 ? '.66rem' : N <= 12 ? '.58rem' : '.48rem');
+
+  // Если включена нотация — строим сетку (N+1)×(N+1) с осями, иначе чистую N×N
+  el.style.gridTemplateColumns = showNotation ? `${axW} repeat(${N}, 1fr)` : `repeat(${N}, 1fr)`;
+  el.style.setProperty('--gap', gap);
+  el.style.setProperty('--fs', fs);
+  el.style.setProperty('--lfs', lfs);
+  el.style.setProperty('--dfs', dfs);
+  el.style.setProperty('--afs', afs);
+  el.style.setProperty('--rad', rad);
+
+  if (showNotation) {
+    // Пустой левый верхний угол на пересечении осей
+    const corner = document.createElement('div');
+    corner.className = 'ax';
+    el.appendChild(corner);
+
+    // Верхняя ось: буквы столбцов (A, B, C, ...)
+    for (let c = 0; c < N; c++) {
+      const colLbl = document.createElement('div');
+      colLbl.className = 'ax';
+      colLbl.textContent = String.fromCharCode(65 + c);
+      el.appendChild(colLbl);
+    }
+  }
+
+  // Основные строки: при включённой нотации добавляем номер строки слева
+  for (let r = 0; r < N; r++) {
+    if (showNotation) {
+      const rowLbl = document.createElement('div');
+      rowLbl.className = 'ax';
+      rowLbl.textContent = String(r + 1);
+      el.appendChild(rowLbl);
+    }
+
+    for (let c = 0; c < N; c++) {
+      const i = r * N + c;
+      const b = document.createElement('button');
+      b.className = 'c';
+      b.title = showNotation ? coord(i) : ''; // Подсказка координаты при включённой нотации
+      const m = document.createElement('span'); m.className = 'm';
+      const lv = document.createElement('span'); lv.className = 'lv';
+      const d = document.createElement('span'); d.className = 'd';
+      // 4 угловых слота для отображения реликвий на базах (и значка Стены на ♣)
+      const rc = ['tl', 'tr', 'bl', 'br'].map(pos => {
+        const sp = document.createElement('span');
+        sp.className = 'rc ' + pos;
+        return sp;
+      });
+      b.append(m, lv, d, ...rc);
+      // Зажатие клетки повторяет действие (апгрейд базы, укрепление или снятие защиты)
+      b.onpointerdown = e => { if (e.button === 0 || e.pointerType !== 'mouse') startHold(i); };
+      b.onpointerup = stopHold;
+      b.onpointerleave = stopHold;
+      b.onpointercancel = stopHold;
+      // Правая кнопка мыши: тратит до 10 AP на защиту/снятие защиты или
+      // улучшает базу настолько высоко, насколько хватает текущих ресурсов
+      b.oncontextmenu = e => { e.preventDefault(); rightClickAct(i); };
+      el.appendChild(b);
+      cells.push({ b, m, lv, d, rc });
+    }
+  }
+}
+
+/* Запускает короткую анимацию пульсации и рамки на клетке последнего хода. */
+function pulseCell(i) {
+  if (lastIdx >= 0 && cells[lastIdx]) cells[lastIdx].b.classList.remove('last');
+  lastIdx = i;
+  if (i >= 0 && cells[i]) {
+    const el = cells[i].b;
+    el.classList.remove('last');
+    void el.offsetWidth; // Принудительный reflow перезапускает CSS-анимацию
+    el.classList.add('last');
+  }
+}
+
+/* Обновляет визуальное состояние уже существующих DOM-кнопок без их пересоздания. */
+function render() {
+  const vis = getVisibleSet();
+  for (let i = 0; i < g.length; i++) {
+    const t = g[i], c = cells[i];
+    // Если клетка вне области видимости — скрываем её содержимое под туманом войны
+    if (vis !== null && !vis.has(i)) {
+      if (c.b.className !== 'c fog') c.b.className = 'c fog';
+      if (c.m.textContent !== '') c.m.textContent = '';
+      if (c.lv.textContent !== '') c.lv.textContent = '';
+      if (c.d.textContent !== '') c.d.textContent = '';
+      for (const sp of c.rc) if (sp.textContent !== '') sp.textContent = '';
+      if (c.b.title !== '') c.b.title = '';
+      c.b.disabled = true;
+      continue;
+    }
+
+    const actionable = !over && !busy && !playerOut && canAct(i, 1) && cost(i, 1) <= ap;
+    const can = actionable && t.o !== 1;
+    const split = !over && !busy && !playerOut && canSplitBase(i, 1) && cost(i, 1) <= ap;
+    const cls = 'c o' + t.o
+      + (t.wall ? ' wall' : '')
+      + (t.relic ? ' is-relic' : '')
+      + (actionable ? ' act' : '')
+      + (can ? ' can' : '')
+      + (split ? ' can-split' : '')
+      + (t.base ? ' is-base' : '')
+      + (t.def > 0 ? ' has-def' : '')
+      + (i === lastIdx ? ' last' : '');
+
+    if (c.b.className !== cls) c.b.className = cls;
+
+    const mainTxt = t.base
+      ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠')
+      : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
+    if (c.m.textContent !== mainTxt) c.m.textContent = mainTxt;
+
+    const lvTxt = t.base ? ROM[t.lvl] : '';
+    if (c.lv.textContent !== lvTxt) c.lv.textContent = lvTxt;
+
+    const dTxt = t.def > 0 ? String(t.def) : '';
+    if (c.d.textContent !== dTxt) c.d.textContent = dTxt;
+
+    // Угловые значки реликвий на базах (макс. 4) и значок Стены на клетке дерева ♣
+    let cornerSyms = ['', '', '', ''];
+    if (t.base && t.o > 0) {
+      const owned = RELIC_KEYS.filter(k => hasRelic(t.o, k)).slice(0, 4);
+      owned.forEach((k, idx) => { cornerSyms[idx] = RELICS[k].sym; });
+    } else if (t.tree && t.o > 0 && hasRelic(t.o, 'wall')) {
+      cornerSyms[0] = RELICS.wall.sym;
+    }
+    for (let idx = 0; idx < 4; idx++) {
+      if (c.rc[idx].textContent !== cornerSyms[idx]) c.rc[idx].textContent = cornerSyms[idx];
+    }
+
+    // Подсказка при наведении: координата (если включена нотация) + доход базы / ♣
+    const prefix = showNotation ? coord(i) + ' · ' : '';
+    let tip = showNotation ? coord(i) : '';
+    if (t.base) {
+      const adjBonus = nb(i).filter(j => g[j].base || g[j].tree).length;
+      const inc = 2 + t.lvl + adjBonus;
+      tip = `${prefix}База ${ROM[t.lvl]}: +${inc} AP/ход` + (adjBonus ? ` (база ${2 + t.lvl} + соседство ${adjBonus})` : '');
+    } else if (t.relic) {
+      const rk = RELICS[t.relic];
+      tip = `${prefix}Реликвия «${rk.name}»: ${rk.desc}`;
+    } else if (t.tree) {
+      tip = `${prefix}Лесопилка ♣: +1 AP/ход`;
+    } else if (t.wall && hasRelic(1, 'pick')) {
+      tip = `${prefix}Преграда: кирка ломает за 0 AP (+1 AP)`;
+    }
+    if (c.b.title !== tip) c.b.title = tip;
+
+    c.b.disabled = over || busy || playerOut || (!!t.wall && !actionable);
+  }
+
+  renderRelicBar();
+  $('trn').textContent = turn;
+  $('ap').textContent = playerOut ? 'выбыли (наблюдение)' : `${ap} (доход ${apFor(1)})`;
+  $('end').disabled = over || busy || playerOut;
+  // Иконки счёта идут строго в порядке хода: 1 (игрок), 2, 3, ... PL (боты).
+  $('sc').innerHTML = Array.from({ length: PL }, (_, k) => k + 1)
+    .map(o => {
+      const n = cnt(o);
+      const strat = o >= 2 ? STR[o - 2] : '';
+      const pat = strat ? ' pat-' + strat : '';
+      const cls = 'sc-i' + pat + (!over && o === activeOwner && n > 0 ? ' cur' : '') + (n === 0 ? ' out' : '');
+      const stratTxt = strat ? ` — ${S[strat].d}` : '';
+      let relTxt = '';
+      if (o >= 2 && rel[o]) {
+        const rv = rel[o][1];
+        relTxt = ` · Отношение к вам: ${rv > 0 ? '+' + rv : rv}`;
+      }
+      const rCnt = countRelics(o);
+      const relicTxt = rCnt > 0 ? ` · Реликвий: ${rCnt}/${totalRelics}` : '';
+      const title = `${NAMES[o]}: ${n}${stratTxt}${relTxt}${relicTxt}` + (n === 0 ? ' (выбыл)' : '');
+      return `<span class="${cls}" style="background-color:var(--p${o})" title="${title}">${n}</span>`;
+    })
+    .join('');
+}
+
+/* ============================================================================
+   5. ГЕНЕРАЦИЯ КАРТЫ И СТАРТ НОВОЙ ПАРТИИ
+   ============================================================================ */
+
+function start() {
+  gid++; // Инвалидируем все отложенные таймеры прошлой партии
+  PL = 1 + BOTS;
+
+  const ks = ['aggro', 'safe', 'uni'];
+  let COLOF;
+  if (customNetConfig) {
+    // При запуске из лобби используем выбранные цвета и стратегии каждого слота
+    COLOF = [0, ...customNetConfig.colors];
+    STR = customNetConfig.strats.map(st => st === 'random' ? ks[Math.random() * 3 | 0] : st);
+    NAMES = ['', 'Вы', ...customNetConfig.colors.slice(1).map(c => COLN[c])];
+  } else {
+    // Одиночная игра: при BOTS >= 3 гарантируем все 3 типажа на поле
+    if (BOTS >= 3) {
+      STR = ks.concat(Array.from({ length: BOTS - 3 }, () => ks[Math.random() * 3 | 0]));
+      for (let i = STR.length - 1; i > 0; i--) {
+        const j = Math.random() * (i + 1) | 0;
+        [STR[i], STR[j]] = [STR[j], STR[i]];
+      }
+    } else {
+      STR = Array.from({ length: BOTS }, () => ks[Math.random() * 3 | 0]);
+    }
+    if (PC > PL) PC = 1;
+    const rest = Array.from({ length: PL }, (_, k) => k + 1).filter(c => c !== PC);
+    COLOF = [0, PC, ...rest];
+    NAMES = ['', 'Вы', ...rest.map(c => COLN[c])];
+  }
+  for (let o = 1; o <= PL; o++) {
+    const cIdx = COLOF[o];
+    document.documentElement.style.setProperty('--p' + o, 'var(--c' + cIdx + ')');
+  }
+
+  // Инициализация пустой сетки
+  g = Array.from({ length: N * N }, () => ({ o: 0, base: false, def: 0 }));
+
+  // Расстановка стартовых баз на достаточном расстоянии друг от друга
+  let pos, minD = Math.max(2, Math.min(5, Math.floor(N / 2)));
+  for (let att = 0; ; att++) {
+    pos = [];
+    let tries = 0;
+    while (pos.length < PL && tries < 300) {
+      tries++;
+      const a = Math.random() * N * N | 0;
+      if (pos.every(b => cheb(a, b) >= minD)) pos.push(a);
+    }
+    if (pos.length === PL) break;
+    if (att % 60 === 59 && minD > 1) minD--;
+  }
+  pos.forEach((p, k) => {
+    g[p] = { o: k + 1, base: true, home: k + 1, def: 0, lvl: 1 };
+  });
+
+  // Генерация кластерных стен с проверкой связности (BFS), чтобы не было изолированных зон.
+  // На больших полях (N > 8) масштабируем число препятствий по площади (~26%),
+  // чтобы крупные карты не оставались слишком пустыми.
+  const wc = N <= 8 ? 2 * N : Math.round(N * N * 0.26);
+  const conn = () => {
+    const free = [...g.keys()].filter(j => !g[j].wall);
+    const seen = new Set([free[0]]), q = [free[0]];
+    while (q.length) {
+      const x = q.pop();
+      for (const y of nb(x)) if (!g[y].wall && !seen.has(y)) { seen.add(y); q.push(y); }
+    }
+    return seen.size === free.length;
+  };
+  for (let w = 0; w < wc; w++) {
+    const cand = [...g.keys()].filter(j => !g[j].base && !g[j].wall);
+    const wt = cand.map(j => {
+      const a = nb(j).filter(x => g[x].wall).length;
+      return a ? 1 + 10 * a * a : 1; // Чем больше соседних стен, тем выше шанс «приклеиться»
+    });
+    let placed = false;
+    while (cand.length && !placed) {
+      let r = Math.random() * wt.reduce((s, x) => s + x, 0), p = 0;
+      while (p < cand.length - 1 && r >= wt[p]) { r -= wt[p]; p++; }
+      const j = cand[p];
+      g[j].wall = true;
+      if (conn()) placed = true;
+      else { g[j].wall = false; cand.splice(p, 1); wt.splice(p, 1); }
+    }
+  }
+
+  // Расстановка ресурсных клеток ♣ вдали от баз и друг от друга
+  const tc = Math.round(Math.sqrt(N * N));
+  let k = 0;
+  let cs = [...g.keys()].filter(j => !g[j].base && !g[j].wall && !pos.some(p => cheb(p, j) < 2));
+  while (k < tc && cs.length) {
+    const j = cs.splice(Math.random() * cs.length | 0, 1)[0];
+    g[j].tree = true;
+    k++;
+    cs = cs.filter(x => cheb(x, j) >= 2);
+  }
+
+  // Масштабируем число реликвий по размеру поля:
+  // 5×5 → 1 реликвия (центр), 6×6–7×7 → 3 реликвии (2 угла + центр), 8×8+ → все 5.
+  const jitter = N <= 6 ? 1 : 2;
+  let anchors;
+  if (N <= 5) anchors = [[N / 2 | 0, N / 2 | 0]];
+  else if (N <= 7) anchors = [[0, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
+  else anchors = [[0, 0], [0, N - 1], [N - 1, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
+  const rKeys = [...RELIC_KEYS];
+  for (let i = rKeys.length - 1; i > 0; i--) {
+    const j = Math.random() * (i + 1) | 0;
+    [rKeys[i], rKeys[j]] = [rKeys[j], rKeys[i]];
+  }
+  activeRelicKeys = [];
+  anchors.forEach(([ar, ac], idx) => {
+    let chosen = -1;
+    for (let tries = 0; tries < 40; tries++) {
+      const dr = ((Math.random() * (jitter * 2 + 1)) | 0) - jitter;
+      const dc = ((Math.random() * (jitter * 2 + 1)) | 0) - jitter;
+      const rr = Math.max(0, Math.min(N - 1, ar + dr));
+      const cc = Math.max(0, Math.min(N - 1, ac + dc));
+      const ci = rr * N + cc;
+      if (!g[ci].base && !g[ci].wall && !g[ci].tree && !g[ci].relic) {
+        chosen = ci; break;
+      }
+    }
+    // Запасной поиск ближайшей свободной клетки к якорной точке
+    if (chosen === -1) {
+      let bestD = 1e9;
+      for (let i = 0; i < g.length; i++) {
+        if (g[i].base || g[i].wall || g[i].relic) continue;
+        const d = Math.abs((i / N | 0) - ar) + Math.abs((i % N) - ac);
+        if (d < bestD) { bestD = d; chosen = i; }
+      }
+    }
+    if (chosen !== -1) {
+      g[chosen].relic = rKeys[idx];
+      activeRelicKeys.push(rKeys[idx]);
+    }
+  });
+  totalRelics = activeRelicKeys.length;
+
+  // Сброс счётчиков и подготовка интерфейса
+  stopHold();
+  // Инициализация матрицы отношений: случайное стартовое значение от 0 до +25
+  rel = Array.from({ length: PL + 1 }, (_, a) =>
+    Array.from({ length: PL + 1 }, (_, b) => (a > 0 && b > 0 && a !== b) ? (Math.random() * 26 | 0) : 0)
+  );
+  ap = apFor(1);
+  over = false;
+  playerOut = false;
+  busy = false;
+  turn = 1;
+  activeOwner = 1;
+  lastIdx = -1;
+  logs = [];
+  totalLogs = 0;
+  scoreHistory = [];
+  $('end-modal').style.display = 'none';
+  recordScores();
+
+  $('log-wrap').style.display = showLogs ? '' : 'none';
+  buildGrid();
+  // Записываем в журнал поведение каждого бота на старте партии
+  // (в обратном порядке, так как новые записи добавляются в начало списка)
+  for (const o of bots().slice().reverse()) {
+    addLog(o, `${NAMES[o]}: стратегия — ${S[STR[o - 2]].d}`);
+  }
+  renderLog();
+
+  $('rules').innerHTML =
+    '<b>Доход:</b> 1 + (2 + ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
+    '<b>Действия:</b> ЛКМ — захват/ослабление/укрепление (1 AP); база (если окружена) — улучшение до V, рядом с V — новая база I. Зажатие или ПКМ — массовая трата AP.<br>' +
+    `<b>Правила:</b> базы нельзя укреплять; без связи с базой или ♣ клетки становятся ничейными. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
+
+  $('msg').textContent = 'Ваш ход.';
+  render();
+}
+
+/* ============================================================================
+   6. ПРИМЕНЕНИЕ ДЕЙСТВИЙ И ПРОВЕРКА ПОБЕДЫ
+   ============================================================================ */
+
+/* Проверяет условия выбывания игрока и окончания партии.
+   Возвращает true только когда игра полностью завершена (остался 1 победитель). */
+function check() {
+  const y = cnt(1);
+  const alive = alivePlayers();
+
+  // Если игрок впервые потерял последнюю клетку — переводим его в режим наблюдателя
+  if (y === 0 && !playerOut) {
+    playerOut = true;
+    const txt = 'Вы выбыли: у вас не осталось клеток. Боты играют дальше до победы одного из них.';
+    $('msg').textContent = txt;
+    addLog(0, 'Вы выбыли. Наблюдение за игрой ботов.');
+  }
+
+  // Альтернативная победа: контроль ВСЕХ реликвий на карте (только если их ≥ 2;
+  // когда на карте 5×5 всего 1 реликвия, она работает как усиление, а не мгновенная победа)
+  const relicWinner = totalRelics > 1 ? alive.find(o => countRelics(o) === totalRelics) : undefined;
+  if (relicWinner) {
+    over = true;
+    const rWord = totalRelics === 1 ? 'реликвию' : (totalRelics < 5 ? 'реликвии' : 'реликвий');
+    const allWord = totalRelics === 1 ? 'единственную' : `все ${totalRelics}`;
+    const txt = relicWinner === 1
+      ? `Победа! Вы контролируете ${allWord} ${rWord}!`
+      : `Игра окончена: ${NAMES[relicWinner].toLowerCase()} захватил ${allWord} ${rWord}!`;
+    $('msg').textContent = txt;
+    addLog(relicWinner, txt);
+    recordScores();
+    playSfx(relicWinner === 1 ? 'win' : 'lose');
+    showEndModal(relicWinner === 1 ? 'Победа!' : 'Игра окончена', txt);
+    return over;
+  }
+
+  // Полное завершение партии: остался только один выживший или занято всё поле
+  if (alive.length === 1) {
+    const w = alive[0];
+    over = true;
+    const txt = w === 1
+      ? 'Победа! Вся сетка ваша.'
+      : 'Игра окончена: победил ' + NAMES[w].toLowerCase() + '!';
+    $('msg').textContent = txt;
+    addLog(w, txt);
+    recordScores();
+    playSfx(w === 1 ? 'win' : 'lose');
+    showEndModal(w === 1 ? 'Победа!' : 'Игра окончена', txt);
+  } else {
+    const fullWinner = alive.find(o => cnt(o) === M());
+    if (fullWinner) {
+      over = true;
+      const txt = fullWinner === 1
+        ? 'Победа! Вся сетка ваша.'
+        : 'Игра окончена: ' + NAMES[fullWinner].toLowerCase() + ' занял всю сетку!';
+      $('msg').textContent = txt;
+      addLog(fullWinner, txt);
+      recordScores();
+      playSfx(fullWinner === 1 ? 'win' : 'lose');
+      showEndModal(fullWinner === 1 ? 'Победа!' : 'Игра окончена', txt);
+    }
+  }
+  return over;
+}
+
+/* Проверяет связность всех территорий: каждая захваченная клетка должна иметь
+   непрерывный путь по клеткам того же владельца хотя бы до одной своей базы
+   или ресурсной клетки ♣. Отрезанные клетки сразу теряют захват и защиту.
+   Возвращает массив объектов { i, owner } для журнала действий. */
+function pruneDisconnected() {
+  const dropped = [];
+  for (let o = 1; o <= PL; o++) {
+    const seen = new Set();
+    const q = [];
+    // Запускаем поиск в ширину (BFS) от всех баз и клеток ♣ владельца o
+    for (let i = 0; i < g.length; i++) {
+      const t = g[i];
+      if (t.o === o && (t.base || t.tree)) {
+        seen.add(i);
+        q.push(i);
+      }
+    }
+    while (q.length) {
+      const x = q.pop();
+      for (const y of nb(x)) {
+        if (g[y].o === o && !seen.has(y)) {
+          seen.add(y);
+          q.push(y);
+        }
+      }
+    }
+    // Всё, что оказалось недостижимо от базы или ♣, становится ничейным
+    for (let i = 0; i < g.length; i++) {
+      if (g[i].o === o && !seen.has(i)) {
+        g[i].o = 0;
+        g[i].def = 0;
+        dropped.push({ i, owner: o });
+      }
+    }
+  }
+  return dropped;
+}
+
+/* Записывает в журнал потерю связи для всех сброшенных клеток (сгруппированно по владельцу). */
+function logDropped(dropped) {
+  if (!dropped.length) return;
+  const byOwner = {};
+  for (const d of dropped) {
+    if (!byOwner[d.owner]) byOwner[d.owner] = [];
+    byOwner[d.owner].push(coord(d.i));
+  }
+  for (const oStr of Object.keys(byOwner)) {
+    const o = +oStr;
+    const list = byOwner[o];
+    const whoTxt = o === 1 ? 'Вы' : NAMES[o];
+    const detail = list.length <= 4 ? list.join(', ') : `${list.length} кл.`;
+    addLog(o, `${whoTxt}: потеряна связь с базой/♣ (${detail} стали ничейными)`);
+  }
+}
+
+/* Применяет одно игровое действие игрока who к клетке i.
+   Возвращает { r: код_результата, src: индекс_исходной_базы_при_делении }. */
+function apply(i, who) {
+  const t = g[i];
+  // Кирка: бесплатно ломает стену и освобождает клетку (+1 AP начисляется в act/aiTurn)
+  if (t.wall && hasRelic(who, 'pick')) {
+    t.wall = false;
+    t.o = 0;
+    return { r: 'mine', src: -1 };
+  }
+  if (t.o === who) {
+    if (t.base) {
+      t.lvl++;
+      return { r: 'up', src: -1 };
+    }
+    // Если рядом есть своя база V уровня — делим её вместо укрепления
+    const srcBase = findMaxBaseNeighbor(i, who);
+    if (srcBase !== -1) {
+      g[srcBase].lvl = 1; // Исходная база сбрасывается до I уровня
+      t.base = true;      // Целевая клетка становится новой базой I уровня
+      t.lvl = 1;
+      t.def = 0;          // Уровень защиты клетки при постройке базы не сохраняется
+      return { r: 'split', src: srcBase };
+    }
+    // Колба: укрепление дерева ♣ превращает его в новую базу I уровня
+    if (t.tree && hasRelic(who, 'flask')) {
+      t.tree = false;
+      t.base = true;
+      t.lvl = 1;
+      t.def = 0;
+      return { r: 'alchemy', src: -1 };
+    }
+    // Обычное укрепление своей клетки (базы укреплять нельзя)
+    t.def++;
+    return { r: 'fort', src: -1 };
+  }
+  if (t.o === 0) {
+    t.o = who;
+    return { r: 'take', src: -1 };
+  }
+  if (t.def > 0) {
+    // Таран: уничтожает ВСЮ защиту врага за 1 AP
+    if (hasRelic(who, 'ram')) t.def = 0;
+    else t.def--;
+    return { r: 'def', src: -1 };
+  }
+  // Снятие цвета с чужой клетки: если это база, её уровень снижается на 1 (не ниже I)
+  t.o = 0;
+  if (t.base) t.lvl = Math.max(1, t.lvl - 1);
+  return { r: 'strip', src: -1 };
+}
+
+/* Снижает отношение жертвы victim к атакующему attacker при снятии цвета:
+   обычная клетка: -1, лесопилка (♣): -5, база: -(5 + уровень базы до снятия * 5). */
+function penalizeRelation(victim, attacker, cell, prevBaseLvl) {
+  if (!victim || victim === attacker) return 0;
+  let delta = 1;
+  if (cell.base) delta = 5 + prevBaseLvl * 5;
+  else if (cell.tree) delta = 5;
+  rel[victim][attacker] -= delta;
+
+  // Бонус за атаку общего врага: остальные участники, недолюбливающие жертву (rel <= -5),
+  // слегка улучшают отношение к атакующему (не выше +25).
+  const allyBonus = cell.base ? 4 : cell.tree ? 2 : 1;
+  for (let third = 1; third <= PL; third++) {
+    if (third === victim || third === attacker) continue;
+    if (rel[third][victim] <= -5 && rel[third][attacker] < 25) {
+      rel[third][attacker] = Math.min(25, rel[third][attacker] + allyBonus);
+    }
+  }
+  return delta;
+}
+
+/* Медленное затухание обид: в конце каждого раунда отрицательные отношения
+   восстанавливаются на +1 в сторону нуля (положительные не меняются). */
+function decayRelations() {
+  for (let a = 1; a <= PL; a++) {
+    for (let b = 1; b <= PL; b++) {
+      if (a !== b && rel[a][b] < 0) rel[a][b] += 1;
+    }
+  }
+}
+
+/* Анти-сноубол: в конце каждого раунда отношение всех остальных участников
+   к текущему единоличному лидеру по счёту (числу клеток) падает на -5. */
+function penalizeLeader() {
+  const living = [];
+  for (let o = 1; o <= PL; o++) {
+    const c = cnt(o);
+    if (c > 0) living.push({ o, c });
+  }
+  if (living.length < 2) return;
+  living.sort((a, b) => b.c - a.c);
+  const gap = living[0].c - living[1].c;
+  // Штраф работает только при уверенном отрыве от 2-го места на 10+ клеток
+  if (gap < 10) return;
+  const leader = living[0].o;
+  for (let a = 1; a <= PL; a++) {
+    if (a !== leader && cnt(a) > 0) rel[a][leader] -= 5;
+  }
+  const whoTxt = leader === 1 ? 'Вы лидируете' : `Лидер ${NAMES[leader].toLowerCase()}`;
+  addLog(leader, `${whoTxt} (отрыв ${gap} кл.): отношение всех к лидеру -5`);
+}
+
+/* Останавливает авто-повтор действия при отпускании клетки или окончании ресурсов. */
+function stopHold() {
+  if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+  if (holdInterval) { clearInterval(holdInterval); holdInterval = null; }
+  holdMode = null;
+  holdIdx = -1;
+}
+
+/* Запускает одиночное действие и, если кнопку удерживают, повторяет его
+   в том же режиме (апгрейд базы / укрепление / снятие вражеской защиты). */
+function startHold(i) {
+  stopHold();
+  if (over || busy || playerOut) return;
+  const res = act(i);
+  if (!res) return;
+  // Повторяем только многоразовые действия: апгрейд, укрепление и снос вражеской защиты/цвета
+  if (res !== 'up' && res !== 'fort' && res !== 'def') return;
+  holdMode = res;
+  holdIdx = i;
+  holdTimer = setTimeout(() => {
+    holdInterval = setInterval(() => {
+      if (over || busy || playerOut || holdIdx !== i) { stopHold(); return; }
+      const t = g[i];
+      // Останавливаемся, если цель сменила тип (например, вражеская клетка стала ничейной)
+      if (holdMode === 'up' && !(t.o === 1 && t.base && t.lvl < MAXL && isBaseSurrounded(i, 1))) { stopHold(); return; }
+      if (holdMode === 'fort' && !(t.o === 1 && !t.base && !canSplitBase(i, 1))) { stopHold(); return; }
+      if (holdMode === 'def' && !(t.o !== 0 && t.o !== 1)) { stopHold(); return; }
+      if (cost(i, 1) > ap) { stopHold(); return; }
+      const nextRes = act(i);
+      if (!nextRes || nextRes === 'strip') stopHold();
+    }, 110);
+  }, 260);
+}
+
+/* Обработчик правой кнопки мыши: массовая трата ресурсов за один клик.
+   - своя база: улучшает до максимума возможного за текущие AP;
+   - своя обычная клетка: ставит до +10 защиты (или 1 деление базы V ур.);
+   - вражеская клетка: снимает до 10 защиты (останавливается после снятия цвета). */
+function rightClickAct(i) {
+  stopHold();
+  if (over || busy || playerOut) return;
+  const t = g[i];
+  if (t.o === 1 && t.base) {
+    if (t.lvl < MAXL && !isBaseSurrounded(i, 1)) { act(i); return; }
+    while (!over && !busy && !playerOut && t.o === 1 && t.base && t.lvl < MAXL && isBaseSurrounded(i, 1) && cost(i, 1) <= ap) {
+      if (!act(i)) break;
+    }
+    return;
+  }
+  if (t.o === 1 && !t.base) {
+    if (canSplitBase(i, 1)) { act(i); return; }
+    for (let k = 0; k < 10 && !over && !busy && !playerOut && ap >= 1; k++) {
+      if (act(i) !== 'fort') break;
+    }
+    return;
+  }
+  if (t.o !== 0 && t.o !== 1) {
+    for (let k = 0; k < 10 && !over && !busy && !playerOut && ap >= 1; k++) {
+      const r = act(i);
+      if (!r || r === 'strip' || r === 'take') break;
+    }
+  }
+}
+
+/* Обработчик клика игрока по клетке i. Возвращает код выполненного действия (или null). */
+function act(i) {
+  if (over || busy || playerOut) return;
+  // Понятная подсказка, если игрок кликнул по своей базе, которая ещё не окружена
+  if (g[i].o === 1 && g[i].base && g[i].lvl < MAXL && !isBaseSurrounded(i, 1)) {
+    $('msg').textContent = 'Базу можно улучшать только когда она окружена вашими клетками или препятствиями.';
+    return;
+  }
+  if (!canAct(i, 1)) return;
+  const c = cost(i, 1);
+  if (c > ap) {
+    $('msg').textContent = 'Не хватает ресурсов (нужно ' + c + ').';
+    return;
+  }
+
+  const prevOwner = g[i].o;
+  const prevBaseLvl = g[i].base ? g[i].lvl : 0;
+  ap -= c;
+  const { r, src } = apply(i, 1);
+  const t = g[i];
+  if (r === 'mine') ap += 1; // Кирка сразу даёт +1 ресурс
+
+  let relNote = '';
+  if (r === 'strip' && prevOwner > 1) {
+    const delta = penalizeRelation(prevOwner, 1, t, prevBaseLvl);
+    relNote = ` (отн. ${NAMES[prevOwner].toLowerCase()}: -${delta} → ${rel[prevOwner][1]})`;
+  }
+  addLog(1, describeAction(1, i, r, prevOwner, src) + relNote);
+  // После снятия цвета проверяем, не отрезаны ли клетки от базы или ♣
+  const dropped = r === 'strip' ? pruneDisconnected() : [];
+  logDropped(dropped);
+  pulseCell(i);
+  // Звуковой и визуальный отклик на действие игрока
+  if (r === 'take' && t.relic) { playSfx('relic'); spawnPop(i, RELICS[t.relic].name + '!', '#ffe07d'); }
+  else if (r === 'mine') { playSfx('mine'); spawnPop(i, '+1 AP', '#ffe07d'); shakeGrid(); }
+  else if (r === 'alchemy') { playSfx('alchemy'); spawnPop(i, 'База I!', '#ffe07d'); }
+  else if (r === 'split') { playSfx('split'); spawnPop(i, 'База I!', '#fff'); }
+  else if (r === 'up') { playSfx('up'); spawnPop(i, ROM[t.lvl], '#fff'); }
+  else if (r === 'strip') { playSfx('strip'); if (t.base || dropped.length) shakeGrid(); if (dropped.length) spawnPop(i, `−${dropped.length}`, '#ff8b80'); }
+  else if (r === 'def') { playSfx('def'); if (hasRelic(1, 'ram')) { shakeGrid(); spawnPop(i, 'Таран!', '#ffe07d'); } }
+  else playSfx(r);
+
+  if (r === 'up') $('msg').textContent = 'База улучшена до уровня ' + ROM[t.lvl] + '. Доход +1.';
+  else if (r === 'split') $('msg').textContent = `База ${coord(src)} разделена: на ${coord(i)} построена база I (защита сброшена).`;
+  else if (r === 'alchemy') $('msg').textContent = 'Колба сработала! Лесопилка превращена в базу I уровня.';
+  else if (r === 'mine') $('msg').textContent = 'Кирка освободила преграду! +1 AP получено.';
+  else if (r === 'def') $('msg').textContent = 'Защита врага снижена до ' + t.def + '.';
+  else if (r === 'fort') $('msg').textContent = 'Клетка укреплена: защита ' + t.def + '.';
+  else if (r === 'strip') {
+    const dropNote = dropped.length ? ` Отрезано и освобождено клеток: ${dropped.length}.` : '';
+    $('msg').textContent = (t.base
+      ? 'База освобождена, её уровень снижен до ' + ROM[t.lvl] + '. Захватите её за 1.'
+      : 'Клетка освобождена. Нажмите ещё раз, чтобы захватить за 1.') + dropNote;
+  }
+  else if (t.base) $('msg').textContent = 'База захвачена! Её доход добавится со следующего хода.';
+  else if (t.relic) $('msg').textContent = `Реликвия «${RELICS[t.relic].name}» захвачена! (${RELICS[t.relic].desc})`;
+  else if (t.tree) $('msg').textContent = 'Ресурс захвачен! +1 в каждый следующий ход, пока клетка ваша.';
+  else $('msg').textContent = 'Клетка захвачена.';
+
+  if (check()) { stopHold(); render(); return r; }
+  render();
+
+  // Автоматически завершаем ход, если доступных действий больше нет (с короткой паузой для чтения сообщения)
+  if (![...g.keys()].some(j => canAct(j, 1) && cost(j, 1) <= ap)) {
+    stopHold();
+    const id = gid;
+    setTimeout(() => { if (id === gid && !over && !busy && !playerOut) endTurn(); }, 650);
+  }
+  return r;
+}
+
+/* ============================================================================
+   7. ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ БОТОВ И ЦИКЛ ХОДОВ
+   ============================================================================ */
+
+/* Считает, сколько ДРУГИХ клеток владельца owner потеряют связь с базой или ♣,
+   если клетка skipIdx перестанет принадлежать этому владельцу.
+   Используется ИИ для оценки критичных «мостов» (как своих, так и вражеских). */
+function countDisconnectedIfRemoved(skipIdx, owner) {
+  let total = 0;
+  const seen = new Set();
+  const q = [];
+  for (let i = 0; i < g.length; i++) {
+    if (i === skipIdx) continue;
+    const t = g[i];
+    if (t.o === owner) {
+      total++;
+      if (t.base || t.tree) {
+        seen.add(i);
+        q.push(i);
+      }
+    }
+  }
+  while (q.length) {
+    const x = q.pop();
+    for (const y of nb(x)) {
+      if (y !== skipIdx && g[y].o === owner && !seen.has(y)) {
+        seen.add(y);
+        q.push(y);
+      }
+    }
+  }
+  return total - seen.size;
+}
+
+/* Определяет, является ли клетка idx узким проходом (коридором между стенами
+   или краем поля), ведущим к своей базе или лесопилке ♣ (в пределах 4 шагов).
+   Возвращает числовое значение важности узкого прохода (0 если не проход). */
+function chokepointValue(idx, who) {
+  const r = idx / N | 0, c = idx % N;
+  const blocked = (rr, cc) => rr < 0 || rr >= N || cc < 0 || cc >= N || !!g[rr * N + cc].wall;
+  // Узкий проход: противоположные стороны зажаты стенами или границей поля
+  const verticalPinch = blocked(r - 1, c) && blocked(r + 1, c);
+  const horizontalPinch = blocked(r, c - 1) && blocked(r, c + 1);
+  if (!verticalPinch && !horizontalPinch) return 0;
+
+  // Проверяем, есть ли своя база или ♣ в пределах 4 проходимых шагов
+  const seen = new Set([idx]);
+  const q = [{ i: idx, d: 0 }];
+  let hasBase = false, hasTree = false;
+  while (q.length) {
+    const { i, d } = q.shift();
+    if (d >= 4) continue;
+    for (const y of nb(i)) {
+      if (seen.has(y) || g[y].wall) continue;
+      seen.add(y);
+      if (g[y].o === who && g[y].base) hasBase = true;
+      if (g[y].o === who && g[y].tree) hasTree = true;
+      if (g[y].o === who) q.push({ i: y, d: d + 1 });
+    }
+  }
+  if (hasBase) return 3.8;
+  if (hasTree) return 2.8;
+  return 0;
+}
+
+/* Короткий обзор на 2–3 клетки вперёд (BFS) от клетки startIdx:
+   помогает ботам видеть цели (чужие/нейтральные базы, лесопилки ♣ и
+   ненавистных врагов) за пределами непосредственных соседей. */
+function lookaheadBonus(startIdx, who, Q, vis) {
+  const seen = new Set([startIdx]);
+  const queue = [{ idx: startIdx, dist: 0 }];
+  let score = 0;
+  const decay = [0, 1.0, 0.52, 0.26];
+  while (queue.length) {
+    const { idx, dist } = queue.shift();
+    if (dist >= 3) continue;
+    for (const y of nb(idx)) {
+      if (seen.has(y) || g[y].wall || (vis && !vis.has(y))) continue;
+      seen.add(y);
+      const t = g[y];
+      const nd = dist + 1;
+      if (t.o !== who) {
+        const w = decay[nd];
+        if (t.base) score += (Q.base * 0.16 + 1.4) * w;
+        else if (t.tree) score += (Q.tree * 0.25 + 0.9) * w;
+        else if (t.o === 0) score += 0.25 * w;
+        if (t.o !== 0) {
+          const anger = Math.max(0, -rel[who][t.o]);
+          if (anger > 0) score += Math.min(4.5, anger * 0.28) * w;
+        }
+        queue.push({ idx: y, dist: nd });
+      }
+    }
+  }
+  return Math.min(7.5, score);
+}
+
+/* ФАЗА 1 (Двухфазное планирование хода — взвешенный алгоритм Дейкстры по цене в AP):
+   Строит самый ДЕШЁВЫЙ по очкам ресурсов путь до лучшей видимой цели (база, ♣, реликвия).
+   Благодаря учёту защиты клеток на пути бот сам обходит укреплённые клетки с фланга,
+   вместо того чтобы биться в лоб об высокую защиту, когда рядом есть открытый обход. */
+function makeAiPlan(who, apTotal, vis) {
+  const Q = S[STR[who - 2]];
+  const hasRam = hasRelic(who, 'ram');
+  const hasKnife = hasRelic(who, 'knife');
+  const dist = new Map(); // минимальная стоимость в AP до клетки
+  const hops = new Map(); // число шагов (чтобы не уходить дальше 6 клеток)
+  const prev = new Map();
+  const pq = [];          // простая очередь с выбором минимума (сетки небольшие)
+
+  // Стоимость захода в клетку y с учётом реликвий
+  const stepApCost = y => {
+    const yt = g[y];
+    if (yt.o === who) return 0;
+    if (yt.o === 0) return 1;
+    const defCost = yt.def > 0 ? (hasRam ? 1 : yt.def) : 0;
+    const stripCost = (yt.base || yt.tree) && hasRelic(yt.o, 'wall') ? 5 : (hasKnife ? 0 : 1);
+    return defCost + stripCost + 1; // +1 за захват освободившейся клетки
+  };
+
+  for (let i = 0; i < g.length; i++) {
+    if (g[i].o === who) {
+      dist.set(i, 0);
+      hops.set(i, 0);
+      pq.push({ i, c: 0 });
+    }
+  }
+  while (pq.length) {
+    let mi = 0;
+    for (let k = 1; k < pq.length; k++) if (pq[k].c < pq[mi].c) mi = k;
+    const { i: x, c: curC } = pq.splice(mi, 1)[0];
+    if (curC > dist.get(x)) continue;
+    const h = hops.get(x);
+    if (h >= 6) continue;
+    for (const y of nb(x)) {
+      if (g[y].wall || (vis && !vis.has(y))) continue;
+      const nc = curC + stepApCost(y);
+      if (!dist.has(y) || nc < dist.get(y)) {
+        dist.set(y, nc);
+        hops.set(y, h + 1);
+        prev.set(y, x);
+        pq.push({ i: y, c: nc });
+      }
+    }
+  }
+
+  // Выбираем самую выгодную видимую цель с учётом реальной цены обходного пути
+  let target = -1, bestScore = -1e9;
+  for (const [idx, estCost] of dist.entries()) {
+    if (estCost === 0) continue;
+    const t = g[idx];
+    if (!t.base && !t.tree && !t.relic) continue;
+    let val = t.base ? Q.base + 8 : t.relic ? 14 : Q.tree + 4;
+    if (t.o !== 0) {
+      const anger = Math.max(0, -rel[who][t.o]);
+      val += Math.min(16, anger * 0.7);
+      if (rel[who][t.o] > 0) val -= rel[who][t.o] * 0.12;
+    }
+    if (estCost <= apTotal) val += 7;
+    const sc = val - estCost * (0.9 + Q.cp * 0.25);
+    if (sc > bestScore) { bestScore = sc; target = idx; }
+  }
+
+  // Собираем клетки САМОГО ДЕШЁВОГО (в том числе обходного) пути до цели
+  const pathSet = new Set();
+  if (target !== -1) {
+    let cur = target;
+    while (cur !== undefined && dist.get(cur) > 0) {
+      pathSet.add(cur);
+      cur = prev.get(cur);
+    }
+  }
+
+  return { target, pathSet };
+}
+
+/* ФАЗА 2 (Выбор конкретного клика по оптимизированной эвристике):
+   Учитывает план хода (plan), область видимости (vis), стратегию (Q),
+   отношения (rel), узкие проходы и правило связи территории. */
+function chooseAiMove(who, left, plan, vis) {
+  const Q = S[STR[who - 2]];
+  let best = null, bs = -1e9;
+
+  // Предрассчитываем агрегированные данные по боту один раз за шаг
+  let myBases = 0, anyBaseThreatened = false;
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c.o === who && c.base) {
+      myBases++;
+      if (!anyBaseThreatened && nb(i).some(k => g[k].o !== 0 && g[k].o !== who && (!vis || vis.has(k)))) {
+        anyBaseThreatened = true;
+      }
+    }
+  }
+
+  for (const j of g.keys()) {
+    if (vis && !vis.has(j)) continue;
+    if (!canAct(j, who) || cost(j, who) > left) continue;
+    const t = g[j];
+    const nbs = nb(j);
+    let free = 0, mine = 0, adjE = 0;
+    for (const k of nbs) {
+      if (vis && !vis.has(k)) continue;
+      const nt = g[k];
+      if (nt.o === who) mine++;
+      else if (nt.o === 0 && !nt.wall) free++;
+      else if (nt.o !== 0) adjE++;
+    }
+    let s;
+
+    if (t.o === who) {
+      // 1) Улучшение своей окружённой базы (притормаживаем, если база под атакой)
+      if (t.base) {
+        s = Q.up - t.lvl * 0.45 - (anyBaseThreatened ? 1.8 : 0) + Math.random() * 0.35;
+        if (s > bs && s >= 0.6) { bs = s; best = j; }
+        continue;
+      }
+
+      // 2) Деление соседней окружённой базы V уровня на новую базу I уровня
+      if (findMaxBaseNeighbor(j, who) !== -1) {
+        s = Q.split - Math.max(0, myBases - 1) * 0.28 - t.def * 0.55 - (t.tree ? 0.8 : 0) + Math.random() * 0.35;
+        if (s > bs && s >= Q.splitMin) { bs = s; best = j; }
+        continue;
+      }
+
+      // 3) Укрепление своей обычной клетки (с потолком maxDef и защитой узких проходов)
+      if (t.def >= Q.maxDef) continue;
+      const nearBase = nbs.some(k => g[k].base && g[k].o === who);
+      const ownBridgeRisk = adjE > 0 ? countDisconnectedIfRemoved(j, who) : 0;
+      const chokeVal = (!t.tree && !nearBase) ? chokepointValue(j, who) : 0;
+      const isKey = t.tree || nearBase || ownBridgeRisk > 0 || chokeVal > 0;
+      if (adjE === 0 && !(isKey && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
+
+      const defPenalty = t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0);
+      const urgentDef = (adjE > 0 && (t.tree || nearBase)) ? (t.def < 2 ? 3.8 : t.def < 3 ? 2.0 : 0.6) : 0;
+      const adjOpenBase = nearBase && nbs.some(
+        k => g[k].o === who && g[k].base && nb(k).some(n => g[n].o === 0 && !g[n].wall)
+      );
+      const openBasePenalty = (adjE === 0 && adjOpenBase) ? 5.0 : 0;
+      const calmBonus = (adjE === 0 && (t.tree || nearBase)) ? 1.4 : 0;
+      const chokeBonus = chokeVal > 0 ? chokeVal * (adjE > 0 ? 1.35 : 0.9) * (0.5 + Q.fw * 0.4) : 0;
+      const bridgeBonus = ownBridgeRisk > 0 ? Math.min(6, ownBridgeRisk * 1.1) * (0.4 + Q.fw * 0.6) : 0;
+
+      s = adjE * Q.fw - defPenalty + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0)
+        + urgentDef + calmBonus + chokeBonus + bridgeBonus - openBasePenalty + Math.random() * 0.35;
+      if (s < Q.fth) continue;
+    } else {
+      // 4) Захват пустой или атака/ослабление вражеской клетки
+      const isEnemy = t.o !== 0;
+      const anger = isEnemy ? Math.max(0, -rel[who][t.o]) : 0;
+      const effCp = isEnemy ? Math.max(0.22, Q.cp - anger * 0.08) : Q.cp;
+      const canBreakNow = isEnemy && left >= 2 + t.def;
+      const effDef = (canBreakNow && (t.tree || t.base)) ? t.def * 0.25 : t.def;
+      const nearOwnBase = nbs.some(k => g[k].o === who && g[k].base);
+      const nearOwnTree = nbs.some(k => g[k].o === who && g[k].tree);
+
+      const baseScore = (isEnemy ? 2.2 + Q.atk : 1.5) + free * 0.4 + mine * 0.2 - (isEnemy ? 1 + effDef : 1) * effCp;
+      const lookScore = lookaheadBonus(j, who, Q, vis);
+      // Бонус следования плану хода (Фаза 1): ведёт бота цепочкой шагов к цели
+      const planScore = plan ? (j === plan.target ? 4.8 : (plan.pathSet.has(j) ? 3.2 : 0)) : 0;
+      const diplomacyScore = anger > 0
+        ? Math.min(24, anger * 0.9)
+        : (isEnemy && rel[who][t.o] > 0 ? -rel[who][t.o] * 0.14 : 0);
+
+      let threatScore = 0;
+      if (isEnemy && nearOwnBase) {
+        const maxBaseLvl = Math.max(...nbs.filter(k => g[k].o === who && g[k].base).map(k => g[k].lvl));
+        threatScore = Q.defBaseUrg + (maxBaseLvl - 1) * 1.1;
+      } else if (isEnemy && nearOwnTree) {
+        threatScore = Q.defTreeUrg;
+      } else if (!isEnemy && nearOwnBase) {
+        threatScore = Q.closeRing;
+      }
+
+      let valueScore = 0;
+      if (t.base) valueScore += Q.base + (!isEnemy ? 12 : (canBreakNow ? 10 : 0));
+      if (t.relic) valueScore += 10 + (!isEnemy ? 5 : 2);
+      if (t.tree) valueScore += Q.tree + (canBreakNow ? 5.5 : 0);
+      if (t.wall) valueScore += 4.2; // Кирка: ломать стену бесплатно и получить +1 AP
+
+      let cutScore = 0;
+      if (isEnemy) {
+        const cutCount = countDisconnectedIfRemoved(j, t.o);
+        if (cutCount > 0) cutScore = Math.min(12, cutCount * (t.def === 0 ? 1.8 : 0.7));
+        if (!canBreakNow) cutScore -= 6;
+      }
+
+      s = baseScore + lookScore + planScore + diplomacyScore + threatScore + valueScore + cutScore + Math.random() * 0.45;
+    }
+
+    if (s > bs) { bs = s; best = j; }
+  }
+
+  return best;
+}
+
+/* Выполняет полный ход одного бота who и по завершении вызывает done(). */
+function aiTurn(who, done) {
+  const id = gid;
+  let left = apFor(who);
+  // Фаза 1: вычисляем область видимости бота и строим тактический план на этот ход
+  let vis = getVisibleSet(who);
+  let plan = makeAiPlan(who, left, vis);
+
+  // Режим «Мгнов.»: прокручиваем весь ход бота в цикле без рекурсии и задержек
+  if (SPEEDS[spdIdx].step === 0) {
+    let guard = 0;
+    while (left >= 0 && !over && guard++ < 250) {
+      const best = chooseAiMove(who, left, plan, vis);
+      if (best === null) break;
+      const prevOwner = g[best].o;
+      const prevBaseLvl = g[best].base ? g[best].lvl : 0;
+      left -= cost(best, who);
+      const { r, src } = apply(best, who);
+      if (r === 'mine') left += 1;
+      let relNote = '';
+      if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
+        const delta = penalizeRelation(prevOwner, who, g[best], prevBaseLvl);
+        relNote = ` (отн. ${prevOwner === 1 ? 'к вам' : NAMES[prevOwner].toLowerCase()}: -${delta} → ${rel[prevOwner][who]})`;
+      }
+      addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
+      if (r === 'strip') logDropped(pruneDisconnected());
+      // Обновляем видимость после захвата/апгрейда (туман войны открывается по ходу)
+      if (r === 'take' || r === 'up' || r === 'split') {
+        vis = getVisibleSet(who);
+        if (best === plan.target) plan = makeAiPlan(who, left, vis);
+      }
+      pulseCell(best);
+      if (check()) { render(); return; }
+    }
+    render();
+    done();
+    return;
+  }
+
+  // Пошаговый режим с анимацией каждого клика бота
+  const step = () => {
+    if (id !== gid || over) return;
+    const best = chooseAiMove(who, left, plan, vis);
+    if (best === null) { done(); return; }
+    const prevOwner = g[best].o;
+    const prevBaseLvl = g[best].base ? g[best].lvl : 0;
+    left -= cost(best, who);
+    const { r, src } = apply(best, who);
+    if (r === 'mine') left += 1;
+    let relNote = '';
+    if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
+      const delta = penalizeRelation(prevOwner, who, g[best], prevBaseLvl);
+      relNote = ` (отн. ${prevOwner === 1 ? 'к вам' : NAMES[prevOwner].toLowerCase()}: -${delta} → ${rel[prevOwner][who]})`;
+    }
+    addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
+    if (r === 'strip') logDropped(pruneDisconnected());
+    if (r === 'take' || r === 'up' || r === 'split') {
+      vis = getVisibleSet(who);
+      if (best === plan.target) plan = makeAiPlan(who, left, vis);
+    }
+    pulseCell(best);
+    if (check()) { render(); return; }
+    render();
+    setTimeout(step, SPEEDS[spdIdx].step);
+  };
+
+  setTimeout(step, SPEEDS[spdIdx].start);
+}
+
+/* Завершает ход игрока и запускает последовательность ходов всех живых ботов.
+   Если игрок выбыл (playerOut === true), боты автоматически начинают следующий
+   раунд до тех пор, пока не останется один победитель. */
+function endTurn() {
+  if (over || busy) return;
+  stopHold();
+  busy = true;
+  render();
+
+  const id = gid;
+  const order = bots();
+  let k = 0;
+
+  const next = () => {
+    if (id !== gid || over) return;
+    while (k < order.length && cnt(order[k]) === 0) k++;
+
+    if (k >= order.length) {
+      turn++;
+      recordScores();   // Сохраняем срез счёта для итогового графика
+      decayRelations(); // Отрицательные отношения затухают на +1 за каждый раунд
+      penalizeLeader(); // Отношение всех остальных к единоличному лидеру падает на -5
+      // Если игрок выбыл — продолжаем крутить раунды между ботами
+      if (playerOut) {
+        k = 0;
+        setTimeout(next, SPEEDS[spdIdx].round);
+        return;
+      }
+      busy = false;
+      activeOwner = 1;
+      ap = apFor(1);
+      if (!over) {
+        let note = '';
+        if (!g.some(t => t.base && t.o === 1)) {
+          note = ' У вас не осталось баз — доход только с территории и ♣.';
+        } else if (!g.some(t => t.base && t.home === 1 && t.o === 1)) {
+          note = ' Ваша стартовая база потеряна.';
+        }
+        $('msg').textContent = 'Ваш ход.' + note;
+      }
+      render();
+      return;
+    }
+
+    const who = order[k++];
+    activeOwner = who;
+    $('msg').textContent = (playerOut ? 'Наблюдение · ' : '') + 'Ход: ' + NAMES[who].toLowerCase() + '…';
+    render();
+    aiTurn(who, next);
+  };
+
+  next();
+}
+
+/* ============================================================================
+   8. ИНИЦИАЛИЗАЦИЯ ГЛАВНОГО МЕНЮ И ОБРАБОТЧИКИ КНОПОК
+   ============================================================================ */
+
+/* Рисует палитру выбора цвета игрока в главном меню (число цветов = число участников). */
+const colsEl = $('cols');
+function buildCols() {
+  colsEl.innerHTML = '';
+  const n = +$('bt').value + 1;
+  colsEl.style.justifyContent = n <= 4 ? 'flex-end' : 'center';
+  if (PC > n) PC = 1;
+  Array.from({ length: n }, (_, k) => k + 1).forEach(c => {
+    const b = document.createElement('button');
+    b.className = 'sw' + (c === PC ? ' sel' : '');
+    b.style.background = 'var(--c' + c + ')';
+    b.title = COLN[c];
+    b.onclick = () => {
+      PC = c;
+      [...colsEl.children].forEach((x, idx) => x.classList.toggle('sel', idx + 1 === c));
+    };
+    colsEl.appendChild(b);
+  });
+}
+
+buildCols();
+$('bt').onchange = buildCols;
+$('spd').onclick = () => {
+  spdIdx = (spdIdx + 1) % SPEEDS.length;
+  $('spd').textContent = 'Скорость: ' + SPEEDS[spdIdx].label;
+};
+/* Переключение между экранами меню и игрой */
+const SCREENS = ['menu-home', 'menu-solo', 'menu-net', 'menu-net-create', 'menu-net-join', 'game'];
+function showScreen(id) {
+  for (const s of SCREENS) $(s).style.display = s === id ? '' : 'none';
+}
+
+/* Состояние локального сетевого лобби */
+let roomCode = '';
+let netSlots = [];
+function genCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = 'UPK-';
+  for (let i = 0; i < 4; i++) code += chars[Math.random() * chars.length | 0];
+  return code;
+}
+function buildNetSlots() {
+  const n = +$('n-pl').value;
+  while (netSlots.length < n) {
+    const idx = netSlots.length;
+    netSlots.push({ role: idx === 0 ? 'host' : 'bot', color: (idx % 8) + 1, strat: 'random' });
+  }
+  netSlots.length = n;
+  const box = $('n-slots');
+  box.innerHTML = netSlots.map((sl, idx) => {
+    const roleOpts = idx === 0
+      ? '<option value="host" selected>Вы (хост)</option>'
+      : `<option value="bot"${sl.role === 'bot' ? ' selected' : ''}>Бот</option>
+         <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>Игрок (ожидание)</option>`;
+    const colOpts = Array.from({ length: 8 }, (_, k) => k + 1)
+      .map(c => `<option value="${c}"${sl.color === c ? ' selected' : ''}>${COLN[c]}</option>`).join('');
+    const stratOpts = sl.role === 'bot'
+      ? `<select data-act="strat" data-i="${idx}">
+           <option value="random"${sl.strat === 'random' ? ' selected' : ''}>Случайная</option>
+           <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>Агрессор</option>
+           <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>Осторожный</option>
+           <option value="uni"${sl.strat === 'uni' ? ' selected' : ''}>Универсал</option>
+         </select>`
+      : `<span style="opacity:.6;font-size:.78rem">${sl.role === 'host' ? 'готово' : 'ожидание…'}</span>`;
+    return `<div class="n-slot">
+      <i class="n-dot" style="background:var(--c${sl.color})"></i>
+      <select data-act="role" data-i="${idx}"${idx === 0 ? ' disabled' : ''}>${roleOpts}</select>
+      <select data-act="color" data-i="${idx}">${colOpts}</select>
+      ${stratOpts}
+    </div>`;
+  }).join('');
+  box.querySelectorAll('select').forEach(sel => {
+    sel.onchange = () => {
+      const i = +sel.dataset.i, a = sel.dataset.act;
+      netSlots[i][a] = a === 'color' ? +sel.value : sel.value;
+      buildNetSlots();
+    };
+  });
+  const waiting = netSlots.filter(s => s.role === 'wait').length;
+  $('net-start').disabled = waiting > 0;
+  $('net-status').textContent = waiting > 0
+    ? `Ожидаем подключения игроков: ${waiting} (для реальной сети нужен WebSocket-сервер).`
+    : 'Все участники готовы — можно запускать игру! (Локальный запуск в этом окне.)';
+}
+
+$('go-solo').onclick = () => showScreen('menu-solo');
+$('solo-back').onclick = () => showScreen('menu-home');
+$('go-net').onclick = () => showScreen('menu-net');
+$('net-back').onclick = () => showScreen('menu-home');
+$('go-net-create').onclick = () => {
+  roomCode = genCode();
+  $('room-code').textContent = roomCode;
+  buildNetSlots();
+  showScreen('menu-net-create');
+};
+$('net-create-back').onclick = () => showScreen('menu-net');
+$('go-net-join').onclick = () => { $('join-msg').textContent = ''; showScreen('menu-net-join'); };
+$('net-join-back').onclick = () => showScreen('menu-net');
+$('n-pl').onchange = buildNetSlots;
+$('copy-code').onclick = () => {
+  if (navigator.clipboard) navigator.clipboard.writeText(roomCode).catch(() => {});
+  $('copy-code').textContent = 'Скопировано!';
+  setTimeout(() => { $('copy-code').textContent = 'Копировать'; }, 1200);
+};
+$('join-go').onclick = () => {
+  const val = $('join-code').value.trim().toUpperCase();
+  if (!val) { $('join-msg').textContent = 'Введите код комнаты.'; return; }
+  if (roomCode && val === roomCode) {
+    $('join-msg').textContent = 'Вы уже в этой комнате — используйте экран создания.';
+  } else {
+    $('join-msg').textContent = 'Комната не найдена: для подключения других устройств нужен WebSocket-сервер.';
+  }
+};
+$('net-start').onclick = () => {
+  N = +$('n-sz').value;
+  BOTS = netSlots.length - 1;
+  customNetConfig = {
+    colors: netSlots.map(s => s.color),
+    strats: netSlots.slice(1).map(s => s.strat)
+  };
+  showNotation = $('opt-not').checked;
+  showLogs = $('opt-log').checked;
+  showScreen('game');
+  start();
+};
+$('play').onclick = () => {
+  customNetConfig = null;
+  N = +$('sz').value;
+  BOTS = +$('bt').value;
+  showNotation = $('opt-not').checked;
+  showLogs = $('opt-log').checked;
+  showScreen('game');
+  start();
+};
+$('end').onclick = endTurn;
+$('new').onclick = start;
+$('tomenu').onclick = () => {
+  gid++;
+  $('end-modal').style.display = 'none';
+  showScreen('menu-home');
+};
+$('m-close').onclick = () => { $('end-modal').style.display = 'none'; };
+$('m-new').onclick = () => { $('end-modal').style.display = 'none'; start(); };
+$('m-menu').onclick = () => { $('end-modal').style.display = 'none'; gid++; showScreen('menu-home'); };
+
+/* ============================================================================
+   9. СЕТЕВОЙ АДАПТЕР PARTYKIT (WebSocket)
+   ----------------------------------------------------------------------------
+   Активируется при создании или подключении к комнате в меню «Сетевая игра».
+   Одиночная игра продолжает работать полностью локально и без интернета.
+   ============================================================================ */
+let netWs = null;
+let netMode = false;
+let netYou = 0;
+let netIsHost = false;
+
+function wsUrlForRoom(code) {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}/parties/main/${encodeURIComponent(code)}`;
+}
+
+function closeNet() {
+  if (netWs) { try { netWs.close(); } catch (_) {} netWs = null; }
+  netMode = false;
+  netYou = 0;
+  netIsHost = false;
+}
+
+function connectNetRoom(code, onReady) {
+  closeNet();
+  if (!/^https?:$/.test(location.protocol)) {
+    $('join-msg').textContent = 'Откройте игру через сервер игры (http://localhost:3000 или Render), а не как file://.';
+    return;
+  }
+  const ws = new WebSocket(wsUrlForRoom(code));
+  netWs = ws;
+  netMode = true;
+
+  ws.onopen = () => { if (onReady) onReady(ws); };
+  ws.onerror = () => {
+    $('net-status').textContent = 'Не удалось подключиться к серверу игры. Проверьте, что сервер запущен.';
+    $('join-msg').textContent = 'Ошибка подключения к комнате.';
+  };
+  ws.onclose = () => {
+    if (netWs === ws) { netWs = null; }
+  };
+  ws.onmessage = ev => {
+    let data;
+    try { data = JSON.parse(ev.data); } catch { return; }
+    if (data.type === 'lobby') {
+      netYou = data.you || 0;
+      netIsHost = !!data.isHost;
+      roomCode = data.roomId;
+      $('room-code').textContent = roomCode;
+      $('n-sz').value = String(data.N);
+      $('n-pl').value = String(data.slots.length);
+      netSlots = data.slots.map(s => ({
+        role: s.role === 'human' ? 'wait' : s.role,
+        color: s.color,
+        strat: s.strat,
+        occupied: s.occupied
+      }));
+      renderNetLobby(data.slots);
+      showScreen('menu-net-create');
+    } else if (data.type === 'state') {
+      netYou = data.you || 0;
+      applyServerState(data);
+    }
+  };
+}
+
+function renderNetLobby(serverSlots) {
+  const box = $('n-slots');
+  box.innerHTML = serverSlots.map((sl, idx) => {
+    const roleLabel = sl.role === 'host'
+      ? 'Вы (хост)'
+      : sl.role === 'human'
+        ? 'Игрок (подключён)'
+        : sl.role === 'bot'
+          ? 'Бот'
+          : 'Игрок (ожидание)';
+    const roleSel = idx === 0 || !netIsHost
+      ? `<span style="opacity:.85;font-size:.8rem">${roleLabel}</span>`
+      : `<select data-act="role" data-i="${idx}">
+           <option value="bot"${sl.role === 'bot' ? ' selected' : ''}>Бот</option>
+           <option value="wait"${sl.role === 'wait' || sl.role === 'human' ? ' selected' : ''}>Игрок${sl.occupied ? ' ✓' : ' (ожидание)'}</option>
+         </select>`;
+    const colSel = `<select data-act="color" data-i="${idx}"${!netIsHost ? ' disabled' : ''}>` +
+      Array.from({ length: 8 }, (_, k) => k + 1)
+        .map(c => `<option value="${c}"${sl.color === c ? ' selected' : ''}>${COLN[c]}</option>`).join('') +
+      '</select>';
+    const stratSel = sl.role === 'bot'
+      ? `<select data-act="strat" data-i="${idx}"${!netIsHost ? ' disabled' : ''}>
+           <option value="random"${sl.strat === 'random' ? ' selected' : ''}>Случайная</option>
+           <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>Агрессор</option>
+           <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>Осторожный</option>
+           <option value="uni"${sl.strat === 'uni' ? ' selected' : ''}>Универсал</option>
+         </select>`
+      : `<span style="opacity:.65;font-size:.78rem">${sl.occupied ? 'подключён' : 'ожидание…'}</span>`;
+    return `<div class="n-slot">
+      <i class="n-dot" style="background:var(--c${sl.color})"></i>
+      ${roleSel}${colSel}${stratSel}
+    </div>`;
+  }).join('');
+  if (netIsHost) {
+    box.querySelectorAll('select').forEach(sel => {
+      sel.onchange = () => {
+        const i = +sel.dataset.i, a = sel.dataset.act;
+        netSlots[i][a] = a === 'color' ? +sel.value : sel.value;
+        pushLobbyConfig();
+      };
+    });
+  }
+  const waiting = serverSlots.filter(s => s.role === 'wait' && !s.occupied).length;
+  $('net-start').disabled = !netIsHost || waiting > 0;
+  $('net-status').textContent = waiting > 0
+    ? `Ожидаем подключения игроков: ${waiting}. Поделитесь кодом ${roomCode}.`
+    : (netIsHost ? 'Все игроки в комнате — можно запускать игру!' : 'Ожидаем запуска партии хостом…');
+}
+
+function pushLobbyConfig() {
+  if (!netWs || netWs.readyState !== 1 || !netIsHost) return;
+  netWs.send(JSON.stringify({
+    type: 'configure',
+    N: +$('n-sz').value,
+    slots: netSlots.map((s, idx) => ({
+      role: idx === 0 ? 'host' : (s.role === 'bot' ? 'bot' : 'wait'),
+      color: s.color,
+      strat: s.strat
+    }))
+  }));
+}
+
+function applyServerState(st) {
+  const sizeChanged = N !== st.N || !cells.length;
+  N = st.N;
+  PL = st.slots.length;
+  BOTS = PL - 1;
+  turn = st.turn;
+  activeOwner = st.activeOwner;
+  ap = st.ap;
+  over = st.over;
+  busy = st.activeOwner !== st.you;
+  playerOut = st.you > 0 && st.scores[st.you] === 0;
+  lastIdx = st.lastIdx;
+  activeRelicKeys = st.activeRelicKeys || [];
+  totalRelics = st.totalRelics || 0;
+  rel = st.rel || [];
+  logs = st.logs || [];
+  totalLogs = logs.length;
+  scoreHistory = st.scoreHistory || [];
+  STR = Array.from({ length: BOTS }, (_, k) => st.strats[k + 2] || 'uni');
+  NAMES = ['', ...st.slots.map((s, idx) => idx + 1 === st.you ? 'Вы' : COLN[s.color])];
+  st.slots.forEach((s, idx) => {
+    document.documentElement.style.setProperty('--p' + (idx + 1), 'var(--c' + s.color + ')');
+  });
+
+  // Переводим полученные от сервера клетки в локальный массив g (скрытые помечаем fog)
+  g = st.cells.map(c => c.fog ? { o: 0, base: false, def: 0, fog: true } : c);
+
+  if (sizeChanged) {
+    showNotation = $('opt-not').checked;
+    showLogs = $('opt-log').checked;
+    $('log-wrap').style.display = showLogs ? '' : 'none';
+    buildGrid();
+    showScreen('game');
+  }
+  renderLog();
+  $('msg').textContent = st.msg || '';
+  renderNetBoard(st);
+  if (st.over && $('end-modal').style.display === 'none') {
+    playSfx(st.winner === st.you ? 'win' : 'lose');
+    showEndModal(st.winner === st.you ? 'Победа!' : 'Игра окончена', st.msg);
+  }
+}
+
+function renderNetBoard(st) {
+  for (let i = 0; i < g.length; i++) {
+    const t = g[i], c = cells[i];
+    if (t.fog) {
+      if (c.b.className !== 'c fog') c.b.className = 'c fog';
+      c.m.textContent = ''; c.lv.textContent = ''; c.d.textContent = '';
+      for (const sp of c.rc) sp.textContent = '';
+      c.b.title = ''; c.b.disabled = true;
+      continue;
+    }
+    const actionable = !over && st.activeOwner === st.you && !playerOut && canAct(i, st.you) && cost(i, st.you) <= ap;
+    const cls = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '')
+      + (actionable ? ' act' : '') + (actionable && t.o !== st.you ? ' can' : '')
+      + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (i === lastIdx ? ' last' : '');
+    c.b.className = cls;
+    c.m.textContent = t.base ? (t.o === st.you ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
+    c.lv.textContent = t.base ? ROM[t.lvl] : '';
+    c.d.textContent = t.def > 0 ? String(t.def) : '';
+    let cornerSyms = ['', '', '', ''];
+    if (t.base && t.o > 0) RELIC_KEYS.filter(k => hasRelic(t.o, k)).slice(0, 4).forEach((k, idx) => { cornerSyms[idx] = RELICS[k].sym; });
+    else if (t.tree && t.o > 0 && hasRelic(t.o, 'wall')) cornerSyms[0] = RELICS.wall.sym;
+    for (let idx = 0; idx < 4; idx++) c.rc[idx].textContent = cornerSyms[idx];
+    c.b.disabled = over || st.activeOwner !== st.you || playerOut || (!!t.wall && !actionable);
+  }
+  renderRelicBar();
+  $('trn').textContent = turn;
+  $('ap').textContent = playerOut ? 'выбыли' : (st.activeOwner === st.you ? `${ap} (доход ${st.income})` : 'ход соперника');
+  $('end').disabled = over || st.activeOwner !== st.you || playerOut;
+  $('sc').innerHTML = Array.from({ length: PL }, (_, k) => k + 1).map(o => {
+    const n = st.scores[o] || 0;
+    const strat = st.strats[o] ? ' pat-' + st.strats[o] : '';
+    const cls = 'sc-i' + strat + (!over && o === activeOwner && n > 0 ? ' cur' : '') + (n === 0 ? ' out' : '');
+    return `<span class="${cls}" style="background-color:var(--p${o})" title="${NAMES[o]}: ${n}">${n}</span>`;
+  }).join('');
+}
+
+// Перехватываем клики и завершение хода в сетевом режиме
+const _origAct = act;
+act = function(i) {
+  if (netMode && netWs && netWs.readyState === 1) {
+    if (over || busy || playerOut) return null;
+    netWs.send(JSON.stringify({ type: 'act', cell: i }));
+    return null;
+  }
+  return _origAct(i);
+};
+const _origEndTurn = endTurn;
+endTurn = function() {
+  if (netMode && netWs && netWs.readyState === 1) {
+    if (over || busy || playerOut) return;
+    netWs.send(JSON.stringify({ type: 'end_turn' }));
+    return;
+  }
+  return _origEndTurn();
+};
+
+// Переопределяем кнопки сетевого лобби на реальный PartyKit WebSocket
+$('go-net-create').onclick = () => {
+  roomCode = genCode();
+  $('room-code').textContent = roomCode;
+  netSlots = [
+    { role: 'host', color: 1, strat: 'random' },
+    { role: 'wait', color: 2, strat: 'random' },
+    { role: 'bot',  color: 3, strat: 'random' },
+    { role: 'bot',  color: 4, strat: 'random' }
+  ];
+  showScreen('menu-net-create');
+  connectNetRoom(roomCode, () => pushLobbyConfig());
+};
+$('n-sz').onchange = () => { if (netMode) pushLobbyConfig(); };
+$('n-pl').onchange = () => {
+  if (netMode) {
+    const n = +$('n-pl').value;
+    while (netSlots.length < n) netSlots.push({ role: 'bot', color: (netSlots.length % 8) + 1, strat: 'random' });
+    netSlots.length = n;
+    pushLobbyConfig();
+  } else buildNetSlots();
+};
+$('join-go').onclick = () => {
+  const val = $('join-code').value.trim().toUpperCase();
+  if (!val) { $('join-msg').textContent = 'Введите код комнаты.'; return; }
+  $('join-msg').textContent = 'Подключение…';
+  connectNetRoom(val);
+};
+$('net-start').onclick = () => {
+  if (netMode && netWs && netWs.readyState === 1) {
+    netWs.send(JSON.stringify({ type: 'start' }));
+  }
+};
+$('net-create-back').onclick = () => { closeNet(); showScreen('menu-net'); };
+$('net-join-back').onclick = () => { closeNet(); showScreen('menu-net'); };
+$('tomenu').onclick = () => { closeNet(); gid++; $('end-modal').style.display = 'none'; showScreen('menu-home'); };
+$('m-menu').onclick = () => { closeNet(); $('end-modal').style.display = 'none'; gid++; showScreen('menu-home'); };
+$('m-new').onclick = () => {
+  $('end-modal').style.display = 'none';
+  if (netMode && netWs && netWs.readyState === 1 && netIsHost) netWs.send(JSON.stringify({ type: 'rematch' }));
+  else if (!netMode) start();
+};
+
+</script>
+</body>
+</html>

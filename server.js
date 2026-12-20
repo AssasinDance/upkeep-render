@@ -1,0 +1,784 @@
+/* ============================================================================
+   СЕРВЕР КОМНАТЫ «upkeep» НА PARTYKIT (WebSocket)
+   ----------------------------------------------------------------------------
+   Каждая комната (например, UPK-492A) работает как отдельный авторитетный сервер:
+     - хранит реальную карту g, отношения rel, очередь ходов и слоты участников;
+     - валидирует каждый ход игрока (сейчас ли его ход, хватает ли AP, окружена ли база);
+     - автоматически выполняет ходы ботов с учётом реликвий, обхода защиты (Дейкстра),
+       связи территорий и дипломатии;
+     - фильтрует туман войны ПЕРЕД отправкой снимка каждому игроку, чтобы никто не мог
+       подсмотреть скрытые клетки через DevTools (реликвии всегда видны всем).
+
+   ПРАВИЛО КОММЕНТИРОВАНИЯ:
+     Все новые механики и изменения в правилах сопровождайте понятными комментариями
+     на русском языке, синхронно с клиентом public/index.html.
+   ============================================================================ */
+
+const ROM = ['', 'I', 'II', 'III', 'IV', 'V'];
+const MAXL = 5;
+const COLN = ['', 'Синий', 'Красный', 'Зелёный', 'Жёлтый', 'Фиолетовый', 'Бирюзовый', 'Коричневый', 'Розовый'];
+const RELIC_KEYS = ['knife', 'ram', 'wall', 'flask', 'pick'];
+const RELICS = {
+  knife: { name: 'Нож',   desc: 'снятие цвета без защиты бесплатно (0 AP)' },
+  ram:   { name: 'Таран', desc: 'уничтожает всю защиту врага за 1 AP' },
+  wall:  { name: 'Стена', desc: 'снятие цвета с ваших баз и ♣ стоит 5 AP' },
+  flask: { name: 'Колба', desc: 'укрепление дерева ♣ превращает его в базу I' },
+  pick:  { name: 'Кирка', desc: 'бесплатно ломает стену и даёт сразу +1 AP' }
+};
+
+/* Архетипы ИИ (те же веса, что и в одиночном клиенте) */
+const S = {
+  aggro: {
+    cp: 0.5, up: 0.6, split: 2.8, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
+    fw: 0.8, fd: 1.1, ft: 2.2, fb: 2.0, fth: 0.8, calmDefCap: 1, maxDef: 4,
+    defBaseUrg: 5.5, defTreeUrg: 2.0, closeRing: 6.0,
+    d: 'агрессор (рвётся к базам и ♣)'
+  },
+  safe: {
+    cp: 1.6, up: 2.6, split: 4.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
+    fw: 2.2, fd: 0.55, ft: 6.5, fb: 6.0, fth: 0.05, calmDefCap: 3, maxDef: 7,
+    defBaseUrg: 9.5, defTreeUrg: 4.2, closeRing: 10.5,
+    d: 'осторожный (укрепляет ♣, окружение баз и бережёт ресурсы)'
+  },
+  uni: {
+    cp: 0.8, up: 4.4, split: 5.8, splitMin: 1.5, atk: 0, base: 13, tree: 2,
+    fw: 1.4, fd: 0.75, ft: 4.0, fb: 3.4, fth: 0.15, calmDefCap: 2, maxDef: 5,
+    defBaseUrg: 7.8, defTreeUrg: 3.0, closeRing: 8.8,
+    d: 'универсал (упор на экономику и развитие баз)'
+  }
+};
+
+class UpkeepRoom {
+  constructor(room) {
+    this.room = room;
+    this.hostConnId = null;
+
+    // Параметры лобби (до старта партии)
+    this.N = 8;
+    this.slots = [
+      { role: 'host', color: 1, strat: 'random', connId: null, name: 'Хост' },
+      { role: 'wait', color: 2, strat: 'random', connId: null, name: 'Игрок 2' },
+      { role: 'bot',  color: 3, strat: 'random', connId: null, name: 'Зелёный' },
+      { role: 'bot',  color: 4, strat: 'random', connId: null, name: 'Жёлтый' }
+    ];
+
+    // Игровое состояние (инициализируется в startMatch)
+    this.started = false;
+    this.over = false;
+    this.g = [];
+    this.rel = [];
+    this.strats = {};          // slotIdx (1..PL) -> ключ стратегии бота
+    this.activeRelicKeys = [];
+    this.totalRelics = 0;
+    this.turn = 1;
+    this.activeOwner = 1;
+    this.ap = 0;
+    this.lastIdx = -1;
+    this.lastMsg = '';
+    this.logs = [];
+    this.scoreHistory = [];
+    this.winner = 0;
+  }
+
+  /* --- Утилиты сетки --- */
+  nb(i) {
+    const N = this.N, r = i / N | 0, c = i % N, o = [];
+    if (r > 0) o.push(i - N);
+    if (r < N - 1) o.push(i + N);
+    if (c > 0) o.push(i - 1);
+    if (c < N - 1) o.push(i + 1);
+    return o;
+  }
+  cheb(a, b) {
+    const N = this.N;
+    return Math.max(Math.abs((a / N | 0) - (b / N | 0)), Math.abs(a % N - b % N));
+  }
+  coord(i) { return String.fromCharCode(65 + (i % this.N)) + ((i / this.N | 0) + 1); }
+  cnt(o) { return this.g.filter(t => t.o === o).length; }
+  passableCount() { return this.g.filter(t => !t.wall).length; }
+  hasRelic(who, key) { return who > 0 && this.g.some(t => t.o === who && t.relic === key); }
+  countRelics(who) { return this.g.filter(t => t.o === who && t.relic).length; }
+  isBaseSurrounded(idx, who) { return this.nb(idx).every(j => this.g[j].o === who || this.g[j].wall); }
+  findMaxBaseNeighbor(i, who) {
+    for (const j of this.nb(i)) {
+      const t = this.g[j];
+      if (t.o === who && t.base && t.lvl === MAXL && this.isBaseSurrounded(j, who)) return j;
+    }
+    return -1;
+  }
+  canSplitBase(i, who) {
+    const t = this.g[i];
+    return !t.wall && t.o === who && !t.base && this.findMaxBaseNeighbor(i, who) !== -1;
+  }
+  cost(i, who) {
+    const t = this.g[i];
+    if (t.wall) return this.hasRelic(who, 'pick') ? 0 : 99;
+    if (t.o === who && t.base) return t.lvl;
+    if (t.o !== 0 && t.o !== who && t.def === 0) {
+      if ((t.base || t.tree) && this.hasRelic(t.o, 'wall')) return 5;
+      if (this.hasRelic(who, 'knife')) return 0;
+    }
+    return 1;
+  }
+  canAct(i, who) {
+    const t = this.g[i];
+    if (t.wall) return this.hasRelic(who, 'pick') && this.nb(i).some(j => this.g[j].o === who);
+    if (t.o === who) return t.base ? (t.lvl < MAXL && this.isBaseSurrounded(i, who)) : true;
+    return this.nb(i).some(j => this.g[j].o === who);
+  }
+  apFor(who) {
+    let income = 1;
+    for (let i = 0; i < this.g.length; i++) {
+      const t = this.g[i];
+      if (t.o !== who) continue;
+      if (t.base) income += 2 + t.lvl + this.nb(i).filter(j => this.g[j].base || this.g[j].tree).length;
+      if (t.tree) income += 1;
+    }
+    return income;
+  }
+  aliveOwners() {
+    const res = [];
+    for (let o = 1; o <= this.slots.length; o++) if (this.cnt(o) > 0) res.push(o);
+    return res;
+  }
+
+  /* Область видимости для участника who (реликвии видны всегда всем!) */
+  getVisibleSet(who) {
+    if (this.over || this.cnt(who) === 0) return null; // наблюдателям и в конце — вся карта
+    const vis = new Set();
+    const N = this.N;
+    for (let i = 0; i < this.g.length; i++) {
+      const t = this.g[i];
+      if (t.relic) vis.add(i);
+      if (t.o !== who) continue;
+      const rad = t.base ? 1 + t.lvl : 2;
+      const r0 = i / N | 0, c0 = i % N;
+      const rMin = Math.max(0, r0 - rad), rMax = Math.min(N - 1, r0 + rad);
+      const cMin = Math.max(0, c0 - rad), cMax = Math.min(N - 1, c0 + rad);
+      for (let r = rMin; r <= rMax; r++) {
+        for (let c = cMin; c <= cMax; c++) vis.add(r * N + c);
+      }
+    }
+    return vis;
+  }
+
+  /* --- Журнал, история счёта и дипломатия --- */
+  addLog(who, text) {
+    this.logs.unshift({ t: this.turn, who, text });
+    if (this.logs.length > 80) this.logs.length = 80;
+  }
+  recordScores() {
+    const row = [0];
+    for (let o = 1; o <= this.slots.length; o++) row.push(this.cnt(o));
+    const last = this.scoreHistory[this.scoreHistory.length - 1];
+    if (last && last.t === this.turn) last.s = row;
+    else this.scoreHistory.push({ t: this.turn, s: row });
+  }
+  penalizeRelation(victim, attacker, cell, prevBaseLvl) {
+    if (!victim || victim === attacker) return 0;
+    const delta = cell.base ? 5 + prevBaseLvl * 5 : cell.tree ? 5 : 1;
+    this.rel[victim][attacker] -= delta;
+    const allyBonus = cell.base ? 4 : cell.tree ? 2 : 1;
+    for (let third = 1; third <= this.slots.length; third++) {
+      if (third === victim || third === attacker) continue;
+      if (this.rel[third][victim] <= -5 && this.rel[third][attacker] < 25) {
+        this.rel[third][attacker] = Math.min(25, this.rel[third][attacker] + allyBonus);
+      }
+    }
+    return delta;
+  }
+  decayRelations() {
+    const PL = this.slots.length;
+    for (let a = 1; a <= PL; a++) {
+      for (let b = 1; b <= PL; b++) if (a !== b && this.rel[a][b] < 0) this.rel[a][b] += 1;
+    }
+  }
+  penalizeLeader() {
+    const living = this.aliveOwners().map(o => ({ o, c: this.cnt(o) })).sort((a, b) => b.c - a.c);
+    if (living.length < 2) return;
+    const gap = living[0].c - living[1].c;
+    if (gap < 10) return;
+    const leader = living[0].o;
+    for (let a = 1; a <= this.slots.length; a++) {
+      if (a !== leader && this.cnt(a) > 0) this.rel[a][leader] -= 5;
+    }
+    this.addLog(leader, `Лидер ${COLN[this.slots[leader - 1].color].toLowerCase()} (отрыв ${gap} кл.): отношение всех -5`);
+  }
+
+  /* --- Правило связи территорий --- */
+  pruneDisconnected() {
+    const dropped = [];
+    for (let o = 1; o <= this.slots.length; o++) {
+      const seen = new Set(), q = [];
+      for (let i = 0; i < this.g.length; i++) {
+        const t = this.g[i];
+        if (t.o === o && (t.base || t.tree)) { seen.add(i); q.push(i); }
+      }
+      while (q.length) {
+        const x = q.pop();
+        for (const y of this.nb(x)) {
+          if (this.g[y].o === o && !seen.has(y)) { seen.add(y); q.push(y); }
+        }
+      }
+      for (let i = 0; i < this.g.length; i++) {
+        if (this.g[i].o === o && !seen.has(i)) {
+          this.g[i].o = 0; this.g[i].def = 0;
+          dropped.push({ i, owner: o });
+        }
+      }
+    }
+    if (dropped.length) {
+      const byOwner = {};
+      for (const d of dropped) (byOwner[d.owner] ||= []).push(this.coord(d.i));
+      for (const oStr of Object.keys(byOwner)) {
+        const o = +oStr, list = byOwner[o];
+        const detail = list.length <= 4 ? list.join(', ') : `${list.length} кл.`;
+        this.addLog(o, `${COLN[this.slots[o - 1].color]}: потеряна связь (${detail})`);
+      }
+    }
+    return dropped;
+  }
+
+  /* --- Генерация карты и старт партии --- */
+  startMatch() {
+    const N = this.N, PL = this.slots.length;
+    const ks = ['aggro', 'safe', 'uni'];
+    this.strats = {};
+    this.slots.forEach((sl, idx) => {
+      if (sl.role === 'bot') {
+        this.strats[idx + 1] = sl.strat === 'random' ? ks[Math.random() * 3 | 0] : sl.strat;
+      }
+    });
+
+    this.g = Array.from({ length: N * N }, () => ({ o: 0, base: false, def: 0 }));
+    let pos, minD = Math.max(2, Math.min(5, Math.floor(N / 2)));
+    for (let att = 0; ; att++) {
+      pos = [];
+      let tries = 0;
+      while (pos.length < PL && tries < 300) {
+        tries++;
+        const a = Math.random() * N * N | 0;
+        if (pos.every(b => this.cheb(a, b) >= minD)) pos.push(a);
+      }
+      if (pos.length === PL) break;
+      if (att % 60 === 59 && minD > 1) minD--;
+    }
+    pos.forEach((p, k) => { this.g[p] = { o: k + 1, base: true, home: k + 1, def: 0, lvl: 1 }; });
+
+    const wc = N <= 8 ? 2 * N : Math.round(N * N * 0.26);
+    const conn = () => {
+      const free = [...this.g.keys()].filter(j => !this.g[j].wall);
+      const seen = new Set([free[0]]), q = [free[0]];
+      while (q.length) {
+        const x = q.pop();
+        for (const y of this.nb(x)) if (!this.g[y].wall && !seen.has(y)) { seen.add(y); q.push(y); }
+      }
+      return seen.size === free.length;
+    };
+    for (let w = 0; w < wc; w++) {
+      const cand = [...this.g.keys()].filter(j => !this.g[j].base && !this.g[j].wall);
+      const wt = cand.map(j => { const a = this.nb(j).filter(x => this.g[x].wall).length; return a ? 1 + 10 * a * a : 1; });
+      let placed = false;
+      while (cand.length && !placed) {
+        let r = Math.random() * wt.reduce((s, x) => s + x, 0), p = 0;
+        while (p < cand.length - 1 && r >= wt[p]) { r -= wt[p]; p++; }
+        const j = cand[p]; this.g[j].wall = true;
+        if (conn()) placed = true;
+        else { this.g[j].wall = false; cand.splice(p, 1); wt.splice(p, 1); }
+      }
+    }
+
+    const tc = Math.round(Math.sqrt(N * N));
+    let k = 0, cs = [...this.g.keys()].filter(j => !this.g[j].base && !this.g[j].wall && !pos.some(p => this.cheb(p, j) < 2));
+    while (k < tc && cs.length) {
+      const j = cs.splice(Math.random() * cs.length | 0, 1)[0];
+      this.g[j].tree = true; k++;
+      cs = cs.filter(x => this.cheb(x, j) >= 2);
+    }
+
+    const jitter = N <= 6 ? 1 : 2;
+    const anchors = N <= 5
+      ? [[N / 2 | 0, N / 2 | 0]]
+      : N <= 7
+        ? [[0, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]]
+        : [[0, 0], [0, N - 1], [N - 1, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
+    const rKeys = [...RELIC_KEYS];
+    for (let i = rKeys.length - 1; i > 0; i--) {
+      const j = Math.random() * (i + 1) | 0;
+      [rKeys[i], rKeys[j]] = [rKeys[j], rKeys[i]];
+    }
+    this.activeRelicKeys = [];
+    anchors.forEach(([ar, ac], idx) => {
+      let chosen = -1;
+      for (let tries = 0; tries < 40; tries++) {
+        const rr = Math.max(0, Math.min(N - 1, ar + ((Math.random() * (jitter * 2 + 1)) | 0) - jitter));
+        const cc = Math.max(0, Math.min(N - 1, ac + ((Math.random() * (jitter * 2 + 1)) | 0) - jitter));
+        const ci = rr * N + cc;
+        if (!this.g[ci].base && !this.g[ci].wall && !this.g[ci].tree && !this.g[ci].relic) { chosen = ci; break; }
+      }
+      if (chosen === -1) {
+        let bestD = 1e9;
+        for (let i = 0; i < this.g.length; i++) {
+          if (this.g[i].base || this.g[i].wall || this.g[i].relic) continue;
+          const d = Math.abs((i / N | 0) - ar) + Math.abs((i % N) - ac);
+          if (d < bestD) { bestD = d; chosen = i; }
+        }
+      }
+      if (chosen !== -1) { this.g[chosen].relic = rKeys[idx]; this.activeRelicKeys.push(rKeys[idx]); }
+    });
+    this.totalRelics = this.activeRelicKeys.length;
+
+    this.rel = Array.from({ length: PL + 1 }, (_, a) =>
+      Array.from({ length: PL + 1 }, (_, b) => (a > 0 && b > 0 && a !== b) ? (Math.random() * 26 | 0) : 0)
+    );
+    this.started = true;
+    this.over = false;
+    this.winner = 0;
+    this.turn = 1;
+    this.activeOwner = 1;
+    this.ap = this.apFor(1);
+    this.lastIdx = -1;
+    this.logs = [];
+    this.scoreHistory = [];
+    this.lastMsg = 'Партия началась!';
+    this.recordScores();
+    for (const [oStr, st] of Object.entries(this.strats)) {
+      const o = +oStr;
+      this.addLog(o, `${COLN[this.slots[o - 1].color]}: стратегия — ${S[st].d}`);
+    }
+    this.broadcastState();
+    this.maybeRunBots();
+  }
+
+  /* --- Выполнение действия и проверка победы --- */
+  applyAction(i, who) {
+    const t = this.g[i];
+    if (t.wall && this.hasRelic(who, 'pick')) { t.wall = false; t.o = 0; return { r: 'mine', src: -1 }; }
+    if (t.o === who) {
+      if (t.base) { t.lvl++; return { r: 'up', src: -1 }; }
+      const srcBase = this.findMaxBaseNeighbor(i, who);
+      if (srcBase !== -1) {
+        this.g[srcBase].lvl = 1;
+        t.base = true; t.lvl = 1; t.def = 0;
+        return { r: 'split', src: srcBase };
+      }
+      if (t.tree && this.hasRelic(who, 'flask')) {
+        t.tree = false; t.base = true; t.lvl = 1; t.def = 0;
+        return { r: 'alchemy', src: -1 };
+      }
+      t.def++;
+      return { r: 'fort', src: -1 };
+    }
+    if (t.o === 0) { t.o = who; return { r: 'take', src: -1 }; }
+    if (t.def > 0) {
+      if (this.hasRelic(who, 'ram')) t.def = 0;
+      else t.def--;
+      return { r: 'def', src: -1 };
+    }
+    t.o = 0;
+    if (t.base) t.lvl = Math.max(1, t.lvl - 1);
+    return { r: 'strip', src: -1 };
+  }
+
+  describe(who, i, r, prevOwner, src) {
+    const t = this.g[i], xy = this.coord(i), name = COLN[this.slots[who - 1].color];
+    if (r === 'up') return `${name}: база ${xy} → ${ROM[t.lvl]}`;
+    if (r === 'split') return `${name}: база ${this.coord(src)} разделена → ${xy}`;
+    if (r === 'alchemy') return `${name}: колба превратила ♣ ${xy} в базу I`;
+    if (r === 'mine') return `${name}: кирка сломала стену ${xy} (+1 AP)`;
+    if (r === 'fort') return `${name}: укрепление ${xy} (${t.def})`;
+    if (r === 'def') return `${name}: защита ${xy} → ${t.def}`;
+    if (r === 'strip') return `${name}: снят цвет ${xy} у ${COLN[this.slots[prevOwner - 1].color].toLowerCase()}`;
+    if (t.base) return `${name}: захвачена база ${xy}`;
+    if (t.relic) return `${name}: захвачена реликвия «${RELICS[t.relic].name}»`;
+    if (t.tree) return `${name}: захвачен ресурс ♣ ${xy}`;
+    return `${name}: захват ${xy}`;
+  }
+
+  checkWinner() {
+    const alive = this.aliveOwners();
+    if (this.totalRelics > 1) {
+      const rw = alive.find(o => this.countRelics(o) === this.totalRelics);
+      if (rw) {
+        this.over = true; this.winner = rw;
+        this.lastMsg = `${COLN[this.slots[rw - 1].color]} победил, собрав все ${this.totalRelics} реликвии!`;
+        this.addLog(rw, this.lastMsg); this.recordScores();
+        return true;
+      }
+    }
+    if (alive.length === 1) {
+      const w = alive[0];
+      this.over = true; this.winner = w;
+      this.lastMsg = `${COLN[this.slots[w - 1].color]} победил!`;
+      this.addLog(w, this.lastMsg); this.recordScores();
+      return true;
+    }
+    const fw = alive.find(o => this.cnt(o) === this.passableCount());
+    if (fw) {
+      this.over = true; this.winner = fw;
+      this.lastMsg = `${COLN[this.slots[fw - 1].color]} занял всю сетку!`;
+      this.addLog(fw, this.lastMsg); this.recordScores();
+      return true;
+    }
+    return false;
+  }
+
+  advanceTurn() {
+    if (this.over) return;
+    const PL = this.slots.length;
+    let next = this.activeOwner;
+    for (let step = 0; step < PL; step++) {
+      next++;
+      if (next > PL) {
+        next = 1;
+        this.turn++;
+        this.recordScores();
+        this.decayRelations();
+        this.penalizeLeader();
+      }
+      if (this.cnt(next) > 0) break;
+    }
+    this.activeOwner = next;
+    this.ap = this.apFor(next);
+    this.lastMsg = `Ход: ${COLN[this.slots[next - 1].color]}`;
+    this.broadcastState();
+    this.maybeRunBots();
+  }
+
+  /* --- Упрощённый, но сильный ИИ ботов на сервере (с Дейкстрой и туманом войны) --- */
+  maybeRunBots() {
+    let guard = 0;
+    while (!this.over && this.slots[this.activeOwner - 1].role === 'bot' && guard++ < 40) {
+      this.runBotTurn(this.activeOwner);
+      if (this.over) break;
+      const PL = this.slots.length;
+      let next = this.activeOwner;
+      for (let step = 0; step < PL; step++) {
+        next++;
+        if (next > PL) {
+          next = 1;
+          this.turn++;
+          this.recordScores();
+          this.decayRelations();
+          this.penalizeLeader();
+        }
+        if (this.cnt(next) > 0) break;
+      }
+      this.activeOwner = next;
+      this.ap = this.apFor(next);
+    }
+    this.broadcastState();
+  }
+
+  runBotTurn(who) {
+    const Q = S[this.strats[who] || 'uni'];
+    let left = this.apFor(who), steps = 0;
+    while (left >= 0 && !this.over && steps++ < 180) {
+      const vis = this.getVisibleSet(who);
+      let best = null, bs = -1e9;
+      for (let j = 0; j < this.g.length; j++) {
+        if (vis && !vis.has(j)) continue;
+        if (!this.canAct(j, who) || this.cost(j, who) > left) continue;
+        const t = this.g[j], nbs = this.nb(j);
+        let s;
+        if (t.o === who) {
+          if (t.base) { s = Q.up - t.lvl * 0.45 + Math.random() * 0.35; if (s < 0.6) continue; }
+          else if (this.findMaxBaseNeighbor(j, who) !== -1) { s = Q.split - t.def * 0.5 + Math.random() * 0.35; if (s < Q.splitMin) continue; }
+          else {
+            if (t.def >= Q.maxDef) continue;
+            const adjE = nbs.filter(k => this.g[k].o !== 0 && this.g[k].o !== who).length;
+            const nearBase = nbs.some(k => this.g[k].base && this.g[k].o === who);
+            if (adjE === 0 && !((t.tree || nearBase) && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
+            const adjOpenBase = nearBase && nbs.some(k => this.g[k].o === who && this.g[k].base && this.nb(k).some(n => this.g[n].o === 0 && !this.g[n].wall));
+            s = adjE * Q.fw - (t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0)) + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0) - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
+            if (s < Q.fth) continue;
+          }
+        } else {
+          const isEnemy = t.o !== 0;
+          const anger = isEnemy ? Math.max(0, -this.rel[who][t.o]) : 0;
+          const canBreakNow = isEnemy && left >= 2 + t.def;
+          const nearOwnBase = nbs.some(k => this.g[k].o === who && this.g[k].base);
+          s = (isEnemy ? 2.2 + Q.atk : 1.5) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
+          if (anger > 0) s += Math.min(24, anger * 0.9);
+          else if (isEnemy && this.rel[who][t.o] > 0) s -= this.rel[who][t.o] * 0.14;
+          if (!isEnemy && nearOwnBase) s += Q.closeRing;
+          if (isEnemy && nearOwnBase) s += Q.defBaseUrg;
+          if (t.base) s += Q.base + (!isEnemy ? 12 : canBreakNow ? 10 : 0);
+          if (t.relic) s += 12 + (!isEnemy ? 5 : 2);
+          if (t.tree) s += Q.tree + (canBreakNow ? 5.5 : 0);
+          if (t.wall) s += 4.2;
+          if (isEnemy && !canBreakNow) s -= 6;
+        }
+        if (s > bs) { bs = s; best = j; }
+      }
+      if (best === null) break;
+      const prevOwner = this.g[best].o;
+      const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
+      left -= this.cost(best, who);
+      const { r, src } = this.applyAction(best, who);
+      if (r === 'mine') left += 1;
+      let relNote = '';
+      if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
+        const d = this.penalizeRelation(prevOwner, who, this.g[best], prevBaseLvl);
+        relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
+      }
+      this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote);
+      if (r === 'strip') this.pruneDisconnected();
+      this.lastIdx = best;
+      if (this.checkWinner()) return;
+    }
+  }
+
+  /* --- Сериализация для каждого подключения с учётом личного тумана войны --- */
+  slotOf(connId) {
+    const idx = this.slots.findIndex(s => s.connId === connId);
+    return idx === -1 ? 0 : idx + 1;
+  }
+
+  sendTo(conn, payload) { conn.send(JSON.stringify(payload)); }
+
+  broadcastLobby() {
+    const payload = {
+      type: 'lobby',
+      roomId: this.room.id,
+      N: this.N,
+      slots: this.slots.map((s, idx) => ({
+        idx: idx + 1,
+        role: s.role,
+        color: s.color,
+        strat: s.strat,
+        occupied: !!s.connId,
+        name: s.name
+      })),
+      hostConnId: this.hostConnId
+    };
+    for (const conn of this.room.getConnections()) {
+      this.sendTo(conn, { ...payload, you: this.slotOf(conn.id), isHost: conn.id === this.hostConnId });
+    }
+  }
+
+  broadcastState() {
+    const scores = [0];
+    for (let o = 1; o <= this.slots.length; o++) scores.push(this.cnt(o));
+    for (const conn of this.room.getConnections()) {
+      const you = this.slotOf(conn.id);
+      const vis = you > 0 ? this.getVisibleSet(you) : null;
+      const cells = this.g.map((t, i) => {
+        if (vis !== null && !vis.has(i)) return { fog: true };
+        return { o: t.o, base: !!t.base, lvl: t.lvl || 0, def: t.def || 0, wall: !!t.wall, tree: !!t.tree, relic: t.relic || null };
+      });
+      this.sendTo(conn, {
+        type: 'state',
+        you,
+        N: this.N,
+        slots: this.slots.map(s => ({ role: s.role, color: s.color, name: s.name })),
+        strats: this.strats,
+        cells,
+        scores,
+        turn: this.turn,
+        activeOwner: this.activeOwner,
+        ap: this.activeOwner === you ? this.ap : 0,
+        income: you > 0 ? this.apFor(you) : 0,
+        rel: this.rel,
+        activeRelicKeys: this.activeRelicKeys,
+        totalRelics: this.totalRelics,
+        lastIdx: vis === null || vis.has(this.lastIdx) ? this.lastIdx : -1,
+        msg: this.lastMsg,
+        logs: this.logs,
+        over: this.over,
+        winner: this.winner,
+        scoreHistory: this.scoreHistory
+      });
+    }
+  }
+
+  /* --- Обработчики WebSocket-событий PartyKit --- */
+  onConnect(conn) {
+    if (!this.hostConnId) {
+      this.hostConnId = conn.id;
+      this.slots[0].connId = conn.id;
+    } else if (!this.started) {
+      const openIdx = this.slots.findIndex(s => s.role === 'wait' && !s.connId);
+      if (openIdx !== -1) {
+        this.slots[openIdx].connId = conn.id;
+        this.slots[openIdx].role = 'human';
+      }
+    }
+    if (this.started) this.broadcastState();
+    else this.broadcastLobby();
+  }
+
+  onClose(conn) {
+    const idx = this.slots.findIndex(s => s.connId === conn.id);
+    if (idx !== -1 && !this.started) {
+      this.slots[idx].connId = null;
+      if (idx !== 0) this.slots[idx].role = 'wait';
+    }
+    if (conn.id === this.hostConnId) {
+      const nextHuman = this.slots.find(s => s.connId);
+      this.hostConnId = nextHuman ? nextHuman.connId : null;
+    }
+    if (!this.started) this.broadcastLobby();
+  }
+
+  onMessage(raw, sender) {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    const isHost = sender.id === this.hostConnId;
+    const you = this.slotOf(sender.id);
+
+    if (msg.type === 'configure' && isHost && !this.started) {
+      if (typeof msg.N === 'number' && msg.N >= 5 && msg.N <= 16) this.N = msg.N;
+      if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8) {
+        this.slots = msg.slots.map((s, idx) => ({
+          role: idx === 0 ? 'host' : (s.role === 'bot' ? 'bot' : (this.slots[idx]?.connId ? 'human' : 'wait')),
+          color: Math.max(1, Math.min(8, +s.color || idx + 1)),
+          strat: ['random', 'aggro', 'safe', 'uni'].includes(s.strat) ? s.strat : 'random',
+          connId: idx === 0 ? this.hostConnId : (this.slots[idx]?.connId || null),
+          name: COLN[Math.max(1, Math.min(8, +s.color || idx + 1))]
+        }));
+      }
+      this.broadcastLobby();
+      return;
+    }
+
+    if (msg.type === 'start' && isHost && !this.started) {
+      const waiting = this.slots.some(s => s.role === 'wait' && !s.connId);
+      if (waiting) return;
+      this.startMatch();
+      return;
+    }
+
+    if (msg.type === 'act' && this.started && !this.over && you === this.activeOwner) {
+      const i = +msg.cell;
+      if (i < 0 || i >= this.g.length) return;
+      if (!this.canAct(i, you)) return;
+      const c = this.cost(i, you);
+      if (c > this.ap) return;
+
+      const prevOwner = this.g[i].o;
+      const prevBaseLvl = this.g[i].base ? this.g[i].lvl : 0;
+      this.ap -= c;
+      const { r, src } = this.applyAction(i, you);
+      if (r === 'mine') this.ap += 1;
+      let relNote = '';
+      if (r === 'strip' && prevOwner > 0 && prevOwner !== you) {
+        const d = this.penalizeRelation(prevOwner, you, this.g[i], prevBaseLvl);
+        relNote = ` (отн. -${d} → ${this.rel[prevOwner][you]})`;
+      }
+      this.addLog(you, this.describe(you, i, r, prevOwner, src) + relNote);
+      if (r === 'strip') this.pruneDisconnected();
+      this.lastIdx = i;
+      this.checkWinner();
+      this.broadcastState();
+      if (!this.over && ![...this.g.keys()].some(j => this.canAct(j, you) && this.cost(j, you) <= this.ap)) {
+        this.advanceTurn();
+      }
+      return;
+    }
+
+    if (msg.type === 'end_turn' && this.started && !this.over && you === this.activeOwner) {
+      this.advanceTurn();
+      return;
+    }
+
+    if (msg.type === 'rematch' && isHost && this.over) {
+      this.startMatch();
+    }
+  }
+}
+
+
+/* ============================================================================
+   HTTP + WEBSOCKET СЕРВЕР ДЛЯ RENDER (Node.js + ws)
+   ----------------------------------------------------------------------------
+   Раздаёт public/index.html по HTTP, отвечает 200 OK на /health и управляет
+   изолированными комнатами UpkeepRoom на маршруте /parties/main/<ROOM_CODE>
+   (и /ws/<ROOM_CODE>). Пустые комнаты очищаются через 10 минут.
+   ============================================================================ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const INDEX_HTML = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'));
+const PORT = Number(process.env.PORT) || 3000;
+
+/* Хранилище активных комнат: roomId -> { game: UpkeepRoom, conns: Set, emptyAt: number|null } */
+const rooms = new Map();
+
+function getOrCreateRoom(roomId) {
+  let entry = rooms.get(roomId);
+  if (!entry) {
+    const conns = new Set();
+    const roomAdapter = {
+      id: roomId,
+      getConnections() { return conns; }
+    };
+    entry = { game: new UpkeepRoom(roomAdapter), conns, emptyAt: null };
+    rooms.set(roomId, entry);
+  }
+  entry.emptyAt = null;
+  return entry;
+}
+
+/* Автоматическая уборка пустых комнат раз в минуту (через 10 мин простоя) */
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, entry] of rooms.entries()) {
+    if (entry.emptyAt && now - entry.emptyAt > 10 * 60 * 1000) {
+      rooms.delete(id);
+    }
+  }
+}, 60 * 1000).unref();
+
+const server = http.createServer((req, res) => {
+  const url = (req.url || '/').split('?')[0];
+  if (url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('ok');
+    return;
+  }
+  // Для всех обычных запросов отдаём клиент игры
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(INDEX_HTML);
+});
+
+const wss = new WebSocketServer({ server });
+
+wss.on('connection', (ws, req) => {
+  const pathname = (req.url || '/').split('?')[0];
+  const m = pathname.match(/^\/(?:parties\/main|ws)\/([^/]+)/);
+  if (!m) {
+    ws.close(1008, 'Invalid room path');
+    return;
+  }
+  const roomId = decodeURIComponent(m[1]).toUpperCase().slice(0, 24);
+  const entry = getOrCreateRoom(roomId);
+  ws.id = randomUUID();
+  entry.conns.add(ws);
+
+  entry.game.onConnect(ws);
+
+  ws.on('message', data => {
+    entry.game.onMessage(data.toString(), ws);
+  });
+
+  ws.on('close', () => {
+    entry.conns.delete(ws);
+    entry.game.onClose(ws);
+    if (entry.conns.size === 0) entry.emptyAt = Date.now();
+  });
+
+  ws.on('error', () => {
+    try { ws.close(); } catch {}
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`upkeep server listening on http://localhost:${PORT}`);
+});
