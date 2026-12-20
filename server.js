@@ -781,14 +781,27 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server });
 
+function normalizeRoomId(raw) {
+  const cleaned = decodeURIComponent(String(raw || '')).trim().toUpperCase().replace(/^UPK-?/, '').replace(/[^A-Z0-9]/g, '');
+  return cleaned ? 'UPK-' + cleaned.slice(0, 8) : '';
+}
+
 wss.on('connection', (ws, req) => {
-  const pathname = (req.url || '/').split('?')[0];
-  const m = pathname.match(/^\/(?:parties\/main|ws)\/([^/]+)/);
+  const fullUrl = new URL(req.url || '/', 'http://localhost');
+  const m = fullUrl.pathname.match(/^\/(?:parties\/main|ws)\/([^/]+)/);
   if (!m) {
     ws.close(1008, 'Invalid room path');
     return;
   }
-  const roomId = decodeURIComponent(m[1]).trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+  const roomId = normalizeRoomId(m[1]);
+  if (!roomId) { ws.close(1008, 'Invalid room code'); return; }
+  const isJoin = fullUrl.searchParams.get('mode') === 'join';
+  // Если друг подключается по коду несуществующей комнаты — не создаём фейковую комнату
+  if (isJoin && !rooms.has(roomId)) {
+    ws.send(JSON.stringify({ type: 'error', message: `Комната ${roomId} не найдена.` }));
+    ws.close(1000, 'Room not found');
+    return;
+  }
   const entry = getOrCreateRoom(roomId);
   ws.id = randomUUID();
   entry.conns.add(ws);

@@ -2311,11 +2311,13 @@ let netYou = 0;
 let netIsHost = false;
 
 function normalizeCode(code) {
-  return String(code || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  const raw = String(code || '').trim().toUpperCase().replace(/^UPK-?/, '').replace(/[^A-Z0-9]/g, '');
+  return raw ? 'UPK-' + raw.slice(0, 8) : '';
 }
-function wsUrlForRoom(code) {
+function wsUrlForRoom(code, mode) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/parties/main/${encodeURIComponent(normalizeCode(code))}`;
+  const qs = mode ? `?mode=${encodeURIComponent(mode)}` : '';
+  return `${proto}//${location.host}/parties/main/${encodeURIComponent(normalizeCode(code))}${qs}`;
 }
 
 function closeNet() {
@@ -2325,13 +2327,13 @@ function closeNet() {
   netIsHost = false;
 }
 
-function connectNetRoom(code, onReady) {
+function connectNetRoom(code, onReady, mode) {
   closeNet();
   if (!/^https?:$/.test(location.protocol)) {
     $('join-msg').textContent = 'Откройте игру через сервер игры (http://localhost:3000 или Render), а не как file://.';
     return;
   }
-  const ws = new WebSocket(wsUrlForRoom(code));
+  const ws = new WebSocket(wsUrlForRoom(code, mode));
   netWs = ws;
   netMode = true;
 
@@ -2346,6 +2348,11 @@ function connectNetRoom(code, onReady) {
   ws.onmessage = ev => {
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
+    if (data.type === 'error') {
+      $('join-msg').textContent = data.message || 'Ошибка комнаты.';
+      $('net-status').textContent = data.message || 'Ошибка комнаты.';
+      return;
+    }
     if (data.type === 'lobby') {
       netYou = data.you || 0;
       netIsHost = !!data.isHost;
@@ -2577,7 +2584,7 @@ $('go-net-create').onclick = () => {
     { role: 'bot',  color: 4, strat: 'random' }
   ];
   showScreen('menu-net-create');
-  connectNetRoom(roomCode, () => pushLobbyConfig());
+  connectNetRoom(roomCode, () => pushLobbyConfig(), 'create');
 };
 $('n-sz').onchange = () => { if (netMode) pushLobbyConfig(); };
 $('n-pl').onchange = () => {
@@ -2592,7 +2599,7 @@ $('join-go').onclick = () => {
   const val = $('join-code').value.trim().toUpperCase();
   if (!val) { $('join-msg').textContent = 'Введите код комнаты.'; return; }
   $('join-msg').textContent = 'Подключение…';
-  connectNetRoom(val);
+  connectNetRoom(val, null, 'join');
 };
 $('net-start').onclick = () => {
   if (netMode && netWs && netWs.readyState === 1) {
