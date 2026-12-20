@@ -8,10 +8,10 @@
   Пошаговая браузерная стратегия-головоломка на прямоугольной сетке N × N.
   Игрок и компьютерные боты (от 1 до 7) начинают со стартовой базы I уровня
   и по очереди тратят очки ресурсов (AP), чтобы:
-    1) захватывать соседние пустые клетки (1 AP);
-    2) ослаблять и отбирать чужие клетки (1 AP за каждый пункт защиты,
-       затем 1 AP за снятие цвета и 1 AP за захват освободившейся клетки);
-    3) укреплять свои обычные клетки (+1 защиты за 1 AP); базы укреплять
+    1) захватывать соседние пустые клетки (1 Р);
+    2) ослаблять и отбирать чужие клетки (1 Р за каждый пункт защиты,
+       затем 1 Р за снятие цвета и 1 Р за захват освободившейся клетки);
+    3) укреплять свои обычные клетки (+1 защиты за 1 Р); базы укреплять
        НЕЛЬЗЯ — это ключевая фича баланса игры;
     4) улучшать свои базы до V уровня (цена = текущий уровень базы);
     5) делить базу максимального V уровня: клик по своей соседней обычной
@@ -49,11 +49,11 @@
 
   РЕЛИКВИИ (альтернативная победа):
     На поле размещаются 5 уникальных реликвий (4 по углам и 1 в центре, ±2 клетки):
-      - Нож (knife): снятие цвета с клетки без защиты стоит 0 AP;
-      - Таран (ram): уничтожает ВСЮ защиту вражеской клетки за 1 AP;
-      - Стена (wall): снятие цвета с ваших баз и ♣ стоит врагу 5 AP;
+      - Нож (knife): снятие цвета с клетки без защиты стоит 0 Р;
+      - Таран (ram): уничтожает ВСЮ защиту вражеской клетки за 1 Р;
+      - Стена (wall): снятие цвета с ваших баз и ♣ стоит врагу 5 Р;
       - Колба (flask): укрепление клетки с деревом ♣ превращает её в базу I ур.;
-      - Кирка (pick): бесплатно ломает соседнюю стену и даёт сразу +1 AP.
+      - Кирка (pick): бесплатно ломает соседнюю стену и даёт сразу +1 Р.
     Участник, контролирующий все 5 реликвий одновременно, немедленно побеждает.
 
   ПОБЕДА И НАБЛЮДЕНИЕ:
@@ -476,7 +476,7 @@ select:disabled{opacity:.42;cursor:default}
   <h1>upkeep</h1>
   <h2>Создание комнаты</h2>
   <div class="room-box">
-    <div><div style="font-size:.72rem;opacity:.65;text-align:left">Код для подключения</div><div class="room-code" id="room-code">UPK-0000</div></div>
+    <div><div style="font-size:.72rem;opacity:.65;text-align:left">Код для подключения</div><div class="room-code" id="room-code">0000</div></div>
     <button class="b" id="copy-code" style="padding:7px 12px;font-size:.82rem">Копировать</button>
   </div>
   <div class="opt">
@@ -519,7 +519,7 @@ select:disabled{opacity:.42;cursor:default}
   <h1>upkeep</h1>
   <h2>Присоединиться по коду</h2>
   <div class="menu-stack">
-    <input class="join-inp" id="join-code" placeholder="UPK-1234" maxlength="10">
+    <input class="join-inp" id="join-code" placeholder="1234" maxlength="10">
     <button class="b big" id="join-go">Присоединиться</button>
     <div id="join-msg"></div>
     <div class="net-note">Локальная проверка кода (в рамках этой сессии браузера). Для настоящей сети потребуется сервер комнат.</div>
@@ -664,11 +664,11 @@ const MAXL = 5; // Максимальный уровень базы (при нё
 /* Словарь из 5 уникальных реликвий на карте */
 const RELIC_KEYS = ['knife', 'ram', 'wall', 'flask', 'pick'];
 const RELICS = {
-  knife: { sym: '†', name: 'Нож',   desc: 'снятие цвета без защиты бесплатно (0 AP)' },
-  ram:   { sym: '⛨', name: 'Таран', desc: 'уничтожает всю защиту врага за 1 AP' },
-  wall:  { sym: '⊞', name: 'Стена', desc: 'снятие цвета с ваших баз и ♣ стоит 5 AP' },
+  knife: { sym: '†', name: 'Нож',   desc: 'снятие цвета без защиты бесплатно (0 Р)' },
+  ram:   { sym: '⛨', name: 'Таран', desc: 'уничтожает всю защиту врага за 1 Р' },
+  wall:  { sym: '⊞', name: 'Стена', desc: 'снятие цвета с ваших баз и ♣ стоит 5 Р' },
   flask: { sym: '⚗', name: 'Колба', desc: 'укрепление дерева ♣ превращает его в базу I' },
-  pick:  { sym: '⛏', name: 'Кирка', desc: 'бесплатно ломает стену и даёт сразу +1 AP' }
+  pick:  { sym: '⛏', name: 'Кирка', desc: 'бесплатно ломает стену (0 Р)' }
 };
 
 /* Проверяет, владеет ли участник who реликвией key. */
@@ -728,9 +728,9 @@ function canSplitBase(i, who) {
 }
 
 /* Стоимость действия на клетке i для игрока who с учётом реликвий:
-   - кирка: освободить стену стоит 0 AP;
-   - стена (у врага): снятие цвета с его базы или ♣ стоит 5 AP;
-   - нож: снятие цвета с вражеской клетки без защиты стоит 0 AP;
+   - кирка: освободить стену стоит 0 Р;
+   - стена (у врага): снятие цвета с его базы или ♣ стоит 5 Р;
+   - нож: снятие цвета с вражеской клетки без защиты стоит 0 Р;
    - улучшение своей базы стоит столько, каков её текущий уровень. */
 function cost(i, who) {
   const t = g[i];
@@ -1016,7 +1016,7 @@ function describeAction(who, i, r, prevOwner, srcIdx) {
   if (r === 'up') return `${name}: база ${xy} улучшена до ${ROM[t.lvl]}`;
   if (r === 'split') return `${name}: база ${coord(srcIdx)} разделена → новая база I на ${xy}`;
   if (r === 'alchemy') return `${name}: колба превратила ♣ ${xy} в базу I`;
-  if (r === 'mine') return `${name}: кирка сломала стену ${xy} (+1 AP)`;
+  if (r === 'mine') return `${name}: кирка сломала стену ${xy}`;
   if (r === 'fort') return `${name}: укрепление ${xy} (защита ${t.def})`;
   if (r === 'def') return `${name}: защита ${xy} снижена до ${t.def}`;
   if (r === 'strip') {
@@ -1108,7 +1108,7 @@ function buildGrid() {
       b.onpointerup = stopHold;
       b.onpointerleave = stopHold;
       b.onpointercancel = stopHold;
-      // Правая кнопка мыши: тратит до 10 AP на защиту/снятие защиты или
+      // Правая кнопка мыши: тратит до 10 Р на защиту/снятие защиты или
       // улучшает базу настолько высоко, насколько хватает текущих ресурсов
       b.oncontextmenu = e => { e.preventDefault(); rightClickAct(i); };
       el.appendChild(b);
@@ -1190,14 +1190,14 @@ function render() {
     if (t.base) {
       const adjBonus = nb(i).filter(j => g[j].base || g[j].tree).length;
       const inc = 2 + t.lvl + adjBonus;
-      tip = `${prefix}База ${ROM[t.lvl]}: +${inc} AP/ход` + (adjBonus ? ` (база ${2 + t.lvl} + соседство ${adjBonus})` : '');
+      tip = `${prefix}База ${ROM[t.lvl]}: +${inc} Р/ход` + (adjBonus ? ` (база ${2 + t.lvl} + соседство ${adjBonus})` : '');
     } else if (t.relic) {
       const rk = RELICS[t.relic];
       tip = `${prefix}Реликвия «${rk.name}»: ${rk.desc}`;
     } else if (t.tree) {
-      tip = `${prefix}Лесопилка ♣: +1 AP/ход`;
+      tip = `${prefix}Лесопилка ♣: +1 Р/ход`;
     } else if (t.wall && hasRelic(1, 'pick')) {
-      tip = `${prefix}Преграда: кирка ломает за 0 AP (+1 AP)`;
+      tip = `${prefix}Преграда: кирка ломает за 0 Р`;
     }
     if (c.b.title !== tip) c.b.title = tip;
 
@@ -1397,7 +1397,7 @@ function start() {
 
   $('rules').innerHTML =
     '<b>Доход:</b> 1 + (2 + ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
-    '<b>Действия:</b> ЛКМ — захват/ослабление/укрепление (1 AP); база (если окружена) — улучшение до V, рядом с V — новая база I. Зажатие или ПКМ — массовая трата AP.<br>' +
+    '<b>Действия:</b> ЛКМ — захват/ослабление/укрепление (1 Р); база (если окружена) — улучшение до V, рядом с V — новая база I. Зажатие или ПКМ — массовая трата Р.<br>' +
     `<b>Правила:</b> базы нельзя укреплять; без связи с базой или ♣ клетки становятся ничейными. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
 
   $('msg').textContent = 'Ваш ход.';
@@ -1529,7 +1529,7 @@ function logDropped(dropped) {
    Возвращает { r: код_результата, src: индекс_исходной_базы_при_делении }. */
 function apply(i, who) {
   const t = g[i];
-  // Кирка: бесплатно ломает стену и освобождает клетку (+1 AP начисляется в act/aiTurn)
+  // Кирка: бесплатно ломает стену и освобождает клетку (+1 Р начисляется в act/aiTurn)
   if (t.wall && hasRelic(who, 'pick')) {
     t.wall = false;
     t.o = 0;
@@ -1566,7 +1566,7 @@ function apply(i, who) {
     return { r: 'take', src: -1 };
   }
   if (t.def > 0) {
-    // Таран: уничтожает ВСЮ защиту врага за 1 AP
+    // Таран: уничтожает ВСЮ защиту врага за 1 Р
     if (hasRelic(who, 'ram')) t.def = 0;
     else t.def--;
     return { r: 'def', src: -1 };
@@ -1733,7 +1733,6 @@ function act(i) {
   ap -= c;
   const { r, src } = apply(i, 1);
   const t = g[i];
-  if (r === 'mine') ap += 1; // Кирка сразу даёт +1 ресурс
 
   let relNote = '';
   if (r === 'strip' && prevOwner > 1) {
@@ -1747,7 +1746,7 @@ function act(i) {
   pulseCell(i);
   // Звуковой и визуальный отклик на действие игрока
   if (r === 'take' && t.relic) { playSfx('relic'); spawnPop(i, RELICS[t.relic].name + '!', '#ffe07d'); }
-  else if (r === 'mine') { playSfx('mine'); spawnPop(i, '+1 AP', '#ffe07d'); shakeGrid(); }
+  else if (r === 'mine') { playSfx('mine'); spawnPop(i, 'Сломано!', '#ffe07d'); shakeGrid(); }
   else if (r === 'alchemy') { playSfx('alchemy'); spawnPop(i, 'База I!', '#ffe07d'); }
   else if (r === 'split') { playSfx('split'); spawnPop(i, 'База I!', '#fff'); }
   else if (r === 'up') { playSfx('up'); spawnPop(i, ROM[t.lvl], '#fff'); }
@@ -1758,7 +1757,7 @@ function act(i) {
   if (r === 'up') $('msg').textContent = 'База улучшена до уровня ' + ROM[t.lvl] + '. Доход +1.';
   else if (r === 'split') $('msg').textContent = `База ${coord(src)} разделена: на ${coord(i)} построена база I (защита сброшена).`;
   else if (r === 'alchemy') $('msg').textContent = 'Колба сработала! Лесопилка превращена в базу I уровня.';
-  else if (r === 'mine') $('msg').textContent = 'Кирка освободила преграду! +1 AP получено.';
+  else if (r === 'mine') $('msg').textContent = 'Кирка освободила преграду (0 Р).';
   else if (r === 'def') $('msg').textContent = 'Защита врага снижена до ' + t.def + '.';
   else if (r === 'fort') $('msg').textContent = 'Клетка укреплена: защита ' + t.def + '.';
   else if (r === 'strip') {
@@ -2062,7 +2061,7 @@ function chooseAiMove(who, left, plan, vis) {
       if (t.base) valueScore += Q.base + (!isEnemy ? 12 : (canBreakNow ? 10 : 0));
       if (t.relic) valueScore += 10 + (!isEnemy ? 5 : 2);
       if (t.tree) valueScore += Q.tree + (canBreakNow ? 5.5 : 0);
-      if (t.wall) valueScore += 4.2; // Кирка: ломать стену бесплатно и получить +1 AP
+      if (t.wall) valueScore += 4.2; // Кирка: ломать стену бесплатно и получить +1 Р
 
       let cutScore = 0;
       if (isEnemy) {
@@ -2098,7 +2097,6 @@ function aiTurn(who, done) {
       const prevBaseLvl = g[best].base ? g[best].lvl : 0;
       left -= cost(best, who);
       const { r, src } = apply(best, who);
-      if (r === 'mine') left += 1;
       let relNote = '';
       if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
         const delta = penalizeRelation(prevOwner, who, g[best], prevBaseLvl);
@@ -2128,7 +2126,6 @@ function aiTurn(who, done) {
     const prevBaseLvl = g[best].base ? g[best].lvl : 0;
     left -= cost(best, who);
     const { r, src } = apply(best, who);
-    if (r === 'mine') left += 1;
     let relNote = '';
     if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
       const delta = penalizeRelation(prevOwner, who, g[best], prevBaseLvl);
@@ -2322,7 +2319,7 @@ $('go-net-join').onclick = () => { $('join-msg').textContent = ''; showScreen('m
 $('net-join-back').onclick = () => showScreen('menu-net');
 $('n-pl').onchange = buildNetSlots;
 $('copy-code').onclick = () => {
-  if (navigator.clipboard) navigator.clipboard.writeText(roomCode).catch(() => {});
+  if (navigator.clipboard) navigator.clipboard.writeText(displayCode(roomCode)).catch(() => {});
   $('copy-code').textContent = 'Скопировано!';
   setTimeout(() => { $('copy-code').textContent = 'Копировать'; }, 1200);
 };
@@ -2357,6 +2354,9 @@ $('play').onclick = () => {
   $('new').style.display = '';
   $('tomenu').style.display = '';
   $('tolobby').style.display = 'none';
+  $('m-new').style.display = '';
+  $('m-menu').textContent = 'Меню';
+  $('m-menu').disabled = false;
   $('spd').disabled = false;
   showScreen('game');
   start();
@@ -2383,6 +2383,9 @@ let netMode = false;
 let netYou = 0;
 let netIsHost = false;
 
+function displayCode(code) {
+  return String(code || '').trim().toUpperCase().replace(/^UPK-?/i, '');
+}
 function normalizeCode(code) {
   const raw = String(code || '').trim().toUpperCase().replace(/^UPK-?/, '').replace(/[^A-Z0-9]/g, '');
   return raw ? 'UPK-' + raw.slice(0, 8) : '';
@@ -2430,7 +2433,7 @@ function connectNetRoom(code, onReady, mode) {
       netYou = data.you || 0;
       netIsHost = !!data.isHost;
       roomCode = data.roomId;
-      $('room-code').textContent = roomCode;
+      $('room-code').textContent = displayCode(roomCode);
       $('n-sz').value = String(data.N);
       $('n-pl').value = String(data.slots.length);
       if (typeof data.enableRelics === 'boolean') $('n-rel').checked = data.enableRelics;
@@ -2478,9 +2481,13 @@ function renderNetLobby(serverSlots) {
          </select>`;
     // Не-хост может менять ТОЛЬКО свой собственный цвет; хост — любой цвет
     const canEditColor = netIsHost || isMe;
+    const humanColors = new Set(serverSlots.filter(x => x.role !== 'bot').map(x => x.color));
     const colSel = `<select data-act="color" data-i="${idx}"${canEditColor ? '' : ' disabled'}>` +
       Array.from({ length: 8 }, (_, k) => k + 1)
-        .map(c => `<option value="${c}"${sl.color === c ? ' selected' : ''}>${COLN[c]}</option>`).join('') +
+        .map(c => {
+          const blockedForBot = sl.role === 'bot' && humanColors.has(c);
+          return `<option value="${c}"${sl.color === c ? ' selected' : ''}${blockedForBot ? ' disabled' : ''}>${COLN[c]}</option>`;
+        }).join('') +
       '</select>';
     const stratSel = sl.role === 'bot'
       ? `<select data-act="strat" data-i="${idx}"${!netIsHost ? ' disabled' : ''}>
@@ -2533,7 +2540,7 @@ function renderNetLobby(serverSlots) {
   }
 
   if (waiting > 0) {
-    $('net-status').textContent = `Ожидаем подключения игроков: ${waiting}. Код комнаты: ${roomCode}.`;
+    $('net-status').textContent = `Ожидаем подключения игроков: ${waiting}. Код комнаты: ${displayCode(roomCode)}.`;
   } else if (unready > 0) {
     $('net-status').textContent = `Все подключились! Ожидаем нажатия «Готов»: ${unready}.`;
   } else {
@@ -2606,6 +2613,10 @@ function applyServerState(st) {
   $('msg').textContent = st.msg || '';
   renderNetBoard(st);
   if (st.over && $('end-modal').style.display === 'none') {
+    $('m-new').style.display = 'none';
+    $('m-menu').textContent = 'В лобби';
+    $('m-menu').disabled = !netIsHost;
+    $('m-menu').title = netIsHost ? 'Вернуть всех игроков в лобби' : 'Только хост может вернуть комнату в лобби';
     playSfx(st.winner === st.you ? 'win' : 'lose');
     showEndModal(st.winner === st.you ? 'Победа!' : 'Игра окончена', st.msg);
   }
@@ -2679,7 +2690,7 @@ endTurn = function() {
 // Переопределяем кнопки сетевого лобби на реальный PartyKit WebSocket
 $('go-net-create').onclick = () => {
   roomCode = genCode();
-  $('room-code').textContent = roomCode;
+  $('room-code').textContent = displayCode(roomCode);
   netSlots = [
     { role: 'host', color: 1, strat: 'random' },
     { role: 'wait', color: 2, strat: 'random' },
@@ -2713,7 +2724,15 @@ $('net-start').onclick = () => {
 $('net-create-back').onclick = () => { closeNet(); showScreen('menu-net'); };
 $('net-join-back').onclick = () => { closeNet(); showScreen('menu-net'); };
 $('tomenu').onclick = () => { closeNet(); gid++; $('end-modal').style.display = 'none'; showScreen('menu-home'); };
-$('m-menu').onclick = () => { closeNet(); $('end-modal').style.display = 'none'; gid++; showScreen('menu-home'); };
+$('m-menu').onclick = () => {
+  $('end-modal').style.display = 'none';
+  if (netMode) {
+    if (netIsHost && netWs && netWs.readyState === 1) netWs.send(JSON.stringify({ type: 'return_lobby' }));
+    return;
+  }
+  gid++;
+  showScreen('menu-home');
+};
 $('m-new').onclick = () => {
   $('end-modal').style.display = 'none';
   if (netMode && netWs && netWs.readyState === 1 && netIsHost) netWs.send(JSON.stringify({ type: 'rematch' }));

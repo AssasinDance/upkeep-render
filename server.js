@@ -19,11 +19,11 @@ const MAXL = 5;
 const COLN = ['', 'Синий', 'Красный', 'Зелёный', 'Жёлтый', 'Фиолетовый', 'Бирюзовый', 'Коричневый', 'Розовый'];
 const RELIC_KEYS = ['knife', 'ram', 'wall', 'flask', 'pick'];
 const RELICS = {
-  knife: { name: 'Нож',   desc: 'снятие цвета без защиты бесплатно (0 AP)' },
-  ram:   { name: 'Таран', desc: 'уничтожает всю защиту врага за 1 AP' },
-  wall:  { name: 'Стена', desc: 'снятие цвета с ваших баз и ♣ стоит 5 AP' },
+  knife: { name: 'Нож',   desc: 'снятие цвета без защиты бесплатно (0 Р)' },
+  ram:   { name: 'Таран', desc: 'уничтожает всю защиту врага за 1 Р' },
+  wall:  { name: 'Стена', desc: 'снятие цвета с ваших баз и ♣ стоит 5 Р' },
   flask: { name: 'Колба', desc: 'укрепление дерева ♣ превращает его в базу I' },
-  pick:  { name: 'Кирка', desc: 'бесплатно ломает стену и даёт сразу +1 AP' }
+  pick:  { name: 'Кирка', desc: 'бесплатно ломает стену (0 Р)' }
 };
 
 /* Архетипы ИИ (те же веса, что и в одиночном клиенте) */
@@ -398,7 +398,7 @@ class UpkeepRoom {
     if (r === 'up') return `${name}: база ${xy} → ${ROM[t.lvl]}`;
     if (r === 'split') return `${name}: база ${this.coord(src)} разделена → ${xy}`;
     if (r === 'alchemy') return `${name}: колба превратила ♣ ${xy} в базу I`;
-    if (r === 'mine') return `${name}: кирка сломала стену ${xy} (+1 AP)`;
+    if (r === 'mine') return `${name}: кирка сломала стену ${xy}`;
     if (r === 'fort') return `${name}: укрепление ${xy} (${t.def})`;
     if (r === 'def') return `${name}: защита ${xy} → ${t.def}`;
     if (r === 'strip') return `${name}: снят цвет ${xy} у ${COLN[this.slots[prevOwner - 1].color].toLowerCase()}`;
@@ -541,7 +541,6 @@ class UpkeepRoom {
       const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
       left -= this.cost(best, who);
       const { r, src } = this.applyAction(best, who);
-      if (r === 'mine') left += 1;
       let relNote = '';
       if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
         const d = this.penalizeRelation(prevOwner, who, this.g[best], prevBaseLvl);
@@ -585,7 +584,6 @@ class UpkeepRoom {
       const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
       left -= this.cost(best, who);
       const { r, src } = this.applyAction(best, who);
-      if (r === 'mine') left += 1;
       let relNote = '';
       if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
         const d = this.penalizeRelation(prevOwner, who, this.g[best], prevBaseLvl);
@@ -706,11 +704,16 @@ class UpkeepRoom {
     const isHost = sender.id === this.hostConnId;
     const you = this.slotOf(sender.id);
 
+    const pickFreeColor = (used) => {
+      for (let c = 1; c <= 8; c++) if (!used.has(c)) return c;
+      return 1;
+    };
+
     if (msg.type === 'configure' && isHost && !this.started) {
       if (typeof msg.N === 'number' && msg.N >= 5 && msg.N <= 16) this.N = msg.N;
       if (typeof msg.enableRelics === 'boolean') this.enableRelics = msg.enableRelics;
       if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8) {
-        this.slots = msg.slots.map((s, idx) => {
+        const nextSlots = msg.slots.map((s, idx) => {
           const prev = this.slots[idx];
           const keepConn = idx === 0 ? this.hostConnId : (prev?.connId || null);
           const role = idx === 0 ? 'host' : (keepConn ? 'human' : (s.role === 'bot' ? 'bot' : 'wait'));
@@ -724,16 +727,38 @@ class UpkeepRoom {
             name: COLN[color]
           };
         });
+        // Гарантируем, что у ботов нет такого же цвета, как у игроков
+        const usedByHumans = new Set(nextSlots.filter(x => x.role !== 'bot').map(x => x.color));
+        const usedAll = new Set(usedByHumans);
+        for (const sl of nextSlots) {
+          if (sl.role === 'bot') {
+            if (usedByHumans.has(sl.color)) {
+              sl.color = pickFreeColor(usedAll);
+              sl.name = COLN[sl.color];
+            }
+            usedAll.add(sl.color);
+          }
+        }
+        this.slots = nextSlots;
       }
       this.broadcastLobby();
       return;
     }
 
-    // Любой подключённый не-хост может менять ТОЛЬКО свой цвет
+    // Любой подключённый не-хост может менять ТОЛЬКО свой цвет.
+    // Если этот цвет занят ботом — бот автоматически получает свободный цвет.
     if (msg.type === 'set_color' && !this.started && you > 0) {
       const c = Math.max(1, Math.min(8, +msg.color || 1));
       this.slots[you - 1].color = c;
       this.slots[you - 1].name = COLN[c];
+      const used = new Set(this.slots.filter((x, i) => i === you - 1 || x.role !== 'bot').map(x => x.color));
+      for (const sl of this.slots) {
+        if (sl.role === 'bot' && sl.color === c) {
+          sl.color = pickFreeColor(used);
+          sl.name = COLN[sl.color];
+          used.add(sl.color);
+        }
+      }
       this.broadcastLobby();
       return;
     }
@@ -764,7 +789,6 @@ class UpkeepRoom {
       const prevBaseLvl = this.g[i].base ? this.g[i].lvl : 0;
       this.ap -= c;
       const { r, src } = this.applyAction(i, you);
-      if (r === 'mine') this.ap += 1;
       let relNote = '';
       if (r === 'strip' && prevOwner > 0 && prevOwner !== you) {
         const d = this.penalizeRelation(prevOwner, you, this.g[i], prevBaseLvl);
