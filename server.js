@@ -247,6 +247,71 @@ class UpkeepRoom {
     return dropped;
   }
 
+  /* Замкнутый контур (как в Го): все клетки (включая вражеские, кроме стен),
+     не имеющие выхода к краю поля в обход клеток владельца who, переходят к who. */
+  captureEnclosed(who) {
+    const N = this.N, g = this.g;
+    const outside = new Set();
+    const q = [];
+    for (let i = 0; i < g.length; i++) {
+      const r = i / N | 0, c = i % N;
+      if ((r === 0 || r === N - 1 || c === 0 || c === N - 1) && g[i].o !== who) {
+        outside.add(i); q.push(i);
+      }
+    }
+    let head = 0;
+    while (head < q.length) {
+      const x = q[head++];
+      for (const y of this.nb(x)) {
+        if (g[y].o !== who && !outside.has(y)) { outside.add(y); q.push(y); }
+      }
+    }
+    const flipped = [];
+    for (let i = 0; i < g.length; i++) {
+      const t = g[i];
+      if (t.wall || t.o === who || outside.has(i)) continue;
+      const prevOwner = t.o, prevBaseLvl = t.base ? t.lvl : 0;
+      t.o = who; t.def = 0;
+      if (prevOwner > 0 && prevOwner !== who) this.penalizeRelation(prevOwner, who, t, prevBaseLvl);
+      flipped.push(i);
+    }
+    if (flipped.length) {
+      this.addLog(who, `${COLN[this.slots[who - 1].color]}: захват замкнутой области (+${flipped.length} кл.)`);
+    }
+    return flipped;
+  }
+
+  /* Предпросмотр для ИИ: сколько клеток замкнёт бот who, если займёт клетку idx. */
+  simulateEnclosure(idx, who) {
+    const N = this.N, g = this.g;
+    const outside = new Set();
+    const q = [];
+    for (let i = 0; i < g.length; i++) {
+      const r = i / N | 0, c = i % N;
+      if ((r === 0 || r === N - 1 || c === 0 || c === N - 1) && i !== idx && g[i].o !== who) {
+        outside.add(i); q.push(i);
+      }
+    }
+    let head = 0;
+    while (head < q.length) {
+      const x = q[head++];
+      for (const y of this.nb(x)) {
+        if (y !== idx && g[y].o !== who && !outside.has(y)) { outside.add(y); q.push(y); }
+      }
+    }
+    let count = 0, bonus = 0;
+    for (let i = 0; i < g.length; i++) {
+      const t = g[i];
+      if (i === idx || t.wall || t.o === who || outside.has(i)) continue;
+      count++;
+      if (t.base) bonus += 16;
+      if (t.relic) bonus += 14;
+      if (t.tree) bonus += 6;
+      if (t.o !== 0) bonus += 2;
+    }
+    return count > 0 ? count * 5 + bonus : 0;
+  }
+
   /* --- Генерация карты и старт партии --- */
   startMatch() {
     this.stopBotTimer();
@@ -487,7 +552,12 @@ class UpkeepRoom {
         const anger = isEnemy ? Math.max(0, -this.rel[who][t.o]) : 0;
         const canBreakNow = isEnemy && left >= 2 + t.def;
         const nearOwnBase = nbs.some(k => this.g[k].o === who && this.g[k].base);
-        s = (isEnemy ? 2.2 + Q.atk : 1.5) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
+        const freeN = nbs.filter(k => this.g[k].o === 0 && !this.g[k].wall).length;
+        const mineN = nbs.filter(k => this.g[k].o === who).length;
+        const fogAdj = vis ? nbs.some(k => !vis.has(k) && !this.g[k].wall) : false;
+        s = (isEnemy ? 2.2 + Q.atk : 2.1 + freeN * 0.45 + (fogAdj ? 1.1 : 0)) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
+        // Бонус за замыкание линии (захват области внутри контура)
+        if (!isEnemy && !t.wall && mineN >= 2) s += this.simulateEnclosure(j, who);
         if (anger > 0) s += Math.min(24, anger * 0.9);
         else if (isEnemy && this.rel[who][t.o] > 0) s -= this.rel[who][t.o] * 0.14;
         if (!isEnemy && nearOwnBase) s += Q.closeRing;
@@ -547,6 +617,7 @@ class UpkeepRoom {
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
       }
       this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote);
+      if (r === 'take' && this.captureEnclosed(who).length) this.pruneDisconnected();
       if (r === 'strip') this.pruneDisconnected();
       this.lastIdx = best;
       this.checkWinner();
@@ -590,6 +661,7 @@ class UpkeepRoom {
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
       }
       this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote);
+      if (r === 'take' && this.captureEnclosed(who).length) this.pruneDisconnected();
       if (r === 'strip') this.pruneDisconnected();
       this.lastIdx = best;
       if (this.checkWinner()) return;
@@ -795,6 +867,7 @@ class UpkeepRoom {
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][you]})`;
       }
       this.addLog(you, this.describe(you, i, r, prevOwner, src) + relNote);
+      if (r === 'take' && this.captureEnclosed(you).length) this.pruneDisconnected();
       if (r === 'strip') this.pruneDisconnected();
       this.lastIdx = i;
       this.checkWinner();

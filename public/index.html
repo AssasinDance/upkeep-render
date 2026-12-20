@@ -1398,7 +1398,7 @@ function start() {
   $('rules').innerHTML =
     '<b>Доход:</b> 1 + (2 + ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
     '<b>Действия:</b> ЛКМ — захват/ослабление/укрепление (1 Р); база (если окружена) — улучшение до V, рядом с V — новая база I. Зажатие или ПКМ — массовая трата Р.<br>' +
-    `<b>Правила:</b> базы нельзя укреплять; без связи с базой или ♣ клетки становятся ничейными. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
+    `<b>Правила:</b> базы нельзя укреплять; замкнутый контур захватывает все клетки внутри; без связи с базой или ♣ клетки становятся ничейными. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
 
   $('msg').textContent = 'Ваш ход.';
   render();
@@ -1523,6 +1523,70 @@ function logDropped(dropped) {
     const detail = list.length <= 4 ? list.join(', ') : `${list.length} кл.`;
     addLog(o, `${whoTxt}: потеряна связь с базой/♣ (${detail} стали ничейными)`);
   }
+}
+
+/* Замкнутый контур (как в Го): все клетки (включая вражеские, кроме стен),
+   не имеющие выхода к краю поля в обход клеток владельца who, переходят к who. */
+function captureEnclosed(who) {
+  const outside = new Set();
+  const q = [];
+  for (let i = 0; i < g.length; i++) {
+    const r = i / N | 0, c = i % N;
+    if ((r === 0 || r === N - 1 || c === 0 || c === N - 1) && g[i].o !== who) {
+      outside.add(i); q.push(i);
+    }
+  }
+  let head = 0;
+  while (head < q.length) {
+    const x = q[head++];
+    for (const y of nb(x)) {
+      if (g[y].o !== who && !outside.has(y)) { outside.add(y); q.push(y); }
+    }
+  }
+  const flipped = [];
+  for (let i = 0; i < g.length; i++) {
+    const t = g[i];
+    if (t.wall || t.o === who || outside.has(i)) continue;
+    const prevOwner = t.o, prevBaseLvl = t.base ? t.lvl : 0;
+    t.o = who; t.def = 0;
+    if (prevOwner > 0 && prevOwner !== who) penalizeRelation(prevOwner, who, t, prevBaseLvl);
+    flipped.push(i);
+  }
+  if (flipped.length) {
+    const whoTxt = who === 1 ? 'Вы' : NAMES[who];
+    addLog(who, `${whoTxt}: захват замкнутой области (+${flipped.length} кл.)`);
+  }
+  return flipped;
+}
+
+/* Предпросмотр для ИИ: сколько очков даст замыкание контура при захвате idx. */
+function simulateEnclosure(idx, who) {
+  const outside = new Set();
+  const q = [];
+  for (let i = 0; i < g.length; i++) {
+    const r = i / N | 0, c = i % N;
+    if ((r === 0 || r === N - 1 || c === 0 || c === N - 1) && i !== idx && g[i].o !== who) {
+      outside.add(i); q.push(i);
+    }
+  }
+  let head = 0;
+  while (head < q.length) {
+    const x = q[head++];
+    for (const y of nb(x)) {
+      if (y !== idx && g[y].o !== who && !outside.has(y)) { outside.add(y); q.push(y); }
+    }
+  }
+  let count = 0, bonus = 0;
+  for (let i = 0; i < g.length; i++) {
+    const t = g[i];
+    if (i === idx || t.wall || t.o === who || outside.has(i)) continue;
+    count++;
+    if (t.base) bonus += 16;
+    if (t.relic) bonus += 14;
+    if (t.tree) bonus += 6;
+    if (t.o !== 0) bonus += 2;
+  }
+  return count > 0 ? count * 5 + bonus : 0;
 }
 
 /* Применяет одно игровое действие игрока who к клетке i.
@@ -1741,9 +1805,11 @@ function act(i) {
   }
   addLog(1, describeAction(1, i, r, prevOwner, src) + relNote);
   // После снятия цвета проверяем, не отрезаны ли клетки от базы или ♣
-  const dropped = r === 'strip' ? pruneDisconnected() : [];
+  const enclosed = r === 'take' ? captureEnclosed(1) : [];
+  const dropped = (r === 'strip' || enclosed.length) ? pruneDisconnected() : [];
   logDropped(dropped);
   pulseCell(i);
+  if (enclosed.length) { playSfx('alchemy'); shakeGrid(); spawnPop(i, `+${enclosed.length} контур!`, '#ffe07d'); }
   // Звуковой и визуальный отклик на действие игрока
   if (r === 'take' && t.relic) { playSfx('relic'); spawnPop(i, RELICS[t.relic].name + '!', '#ffe07d'); }
   else if (r === 'mine') { playSfx('mine'); spawnPop(i, 'Сломано!', '#ffe07d'); shakeGrid(); }
@@ -2039,7 +2105,9 @@ function chooseAiMove(who, left, plan, vis) {
       const nearOwnBase = nbs.some(k => g[k].o === who && g[k].base);
       const nearOwnTree = nbs.some(k => g[k].o === who && g[k].tree);
 
-      const baseScore = (isEnemy ? 2.2 + Q.atk : 1.5) + free * 0.4 + mine * 0.2 - (isEnemy ? 1 + effDef : 1) * effCp;
+      const fogAdj = vis ? nbs.some(k => !vis.has(k) && !g[k].wall) : false;
+      const encloseScore = (!isEnemy && !t.wall && mine >= 2) ? simulateEnclosure(j, who) : 0;
+      const baseScore = (isEnemy ? 2.2 + Q.atk : 2.1) + free * 0.65 + (fogAdj ? 1.15 : 0) + mine * 0.2 + encloseScore - (isEnemy ? 1 + effDef : 1) * effCp;
       const lookScore = lookaheadBonus(j, who, Q, vis);
       // Бонус следования плану хода (Фаза 1): ведёт бота цепочкой шагов к цели
       const planScore = plan ? (j === plan.target ? 4.8 : (plan.pathSet.has(j) ? 3.2 : 0)) : 0;
@@ -2103,6 +2171,7 @@ function aiTurn(who, done) {
         relNote = ` (отн. ${prevOwner === 1 ? 'к вам' : NAMES[prevOwner].toLowerCase()}: -${delta} → ${rel[prevOwner][who]})`;
       }
       addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
+      if (r === 'take' && captureEnclosed(who).length) logDropped(pruneDisconnected());
       if (r === 'strip') logDropped(pruneDisconnected());
       // Обновляем видимость после захвата/апгрейда (туман войны открывается по ходу)
       if (r === 'take' || r === 'up' || r === 'split') {
@@ -2132,6 +2201,7 @@ function aiTurn(who, done) {
       relNote = ` (отн. ${prevOwner === 1 ? 'к вам' : NAMES[prevOwner].toLowerCase()}: -${delta} → ${rel[prevOwner][who]})`;
     }
     addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
+    if (r === 'take' && captureEnclosed(who).length) logDropped(pruneDisconnected());
     if (r === 'strip') logDropped(pruneDisconnected());
     if (r === 'take' || r === 'up' || r === 'split') {
       vis = getVisibleSet(who);
