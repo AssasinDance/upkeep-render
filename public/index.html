@@ -134,7 +134,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   border-radius:8px;color:#fff;font-size:.98rem;font-weight:700;font-variant-numeric:tabular-nums;
   text-shadow:0 1px 3px rgba(0,0,0,.62);
   display:inline-flex;align-items:center;justify-content:center;
-  cursor:default;user-select:none;-webkit-user-select:none;
+  cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;
   transition:transform .16s ease,opacity .16s ease,box-shadow .16s ease;
 }
 /* Иконки-узоры стратегий ботов на цветных плитках счёта (у игрока — чистая заливка).
@@ -400,6 +400,13 @@ button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
 .sw.sel{border-color:var(--fg)}
 #cols{display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:6px;width:154px;flex:none;min-height:74px}
 select{font-size:1rem;padding:8px 10px;border-radius:8px;border:1px solid var(--fg);background:var(--bg);color:var(--fg)}
+select:disabled{opacity:.42;cursor:default}
+.opt.dim{opacity:.45}
+#relic-tip{
+  margin:6px auto 0;padding:7px 11px;max-width:440px;
+  background:var(--panel);border:1px solid #f2c94c;border-radius:8px;
+  font-size:.8rem;line-height:1.4;text-align:center;
+}
 </style>
 </head>
 <body>
@@ -448,6 +455,7 @@ select{font-size:1rem;padding:8px 10px;border-radius:8px;border:1px solid var(--
   </div>
   <button class="b big" id="play" style="margin:6px 0 18px">Играть</button>
   <label class="opt chk" for="opt-not"><span>Показывать нотацию</span><input type="checkbox" id="opt-not"></label>
+  <label class="opt chk" for="opt-rel"><span>Включить реликвии</span><input type="checkbox" id="opt-rel" checked></label>
   <label class="opt chk" for="opt-log"><span>Показывать логи</span><input type="checkbox" id="opt-log"></label>
   <button class="b back-btn" id="solo-back">Назад</button>
 </main>
@@ -497,6 +505,7 @@ select{font-size:1rem;padding:8px 10px;border-radius:8px;border:1px solid var(--
       <option value="8">8</option>
     </select>
   </div>
+  <label class="opt chk" for="n-rel" id="n-rel-row"><span>Включить реликвии</span><input type="checkbox" id="n-rel" checked></label>
   <div id="n-slots"></div>
   <div class="net-note" id="net-status">Локальное лобби: для реальной игры по интернету потребуется подключить WebSocket-сервер.</div>
   <div class="menu-stack">
@@ -527,6 +536,7 @@ select{font-size:1rem;padding:8px 10px;border-radius:8px;border:1px solid var(--
     <div id="grid"></div>
     <div id="relic-bar" aria-label="Реликвии"></div>
   </div>
+  <div id="relic-tip" style="display:none"></div>
   <div id="msg"></div>
   <div class="controls">
     <button class="b" id="end">Закончить ход</button>
@@ -635,6 +645,8 @@ let activeOwner = 1; // Чей сейчас ход (1 = игрок, 2..PL = бо
 let lastIdx = -1;   // Индекс клетки последнего действия (для анимации подсветки)
 let showNotation = false; // Показывать ли оси координат (A–P, 1–16) вокруг сетки
 let showLogs = false;     // Показывать ли панель журнала действий под игрой
+let enableRelics = true;  // Включены ли реликвии на карте
+let relicTipTimer = null;
 let scoreHistory = []; // История счёта по раундам для графика в модалке итогов
 let audioCtx = null;   // Лениво инициализируемый AudioContext для процедурных звуков
 let logs = [];      // Последние записи журнала действий (новые в начале)
@@ -945,15 +957,34 @@ function showEndModal(titleText, subText) {
 function renderRelicBar() {
   const bar = $('relic-bar');
   if (!bar) return;
+  if (!activeRelicKeys.length) { bar.style.display = 'none'; return; }
+  bar.style.display = '';
+  const myOwner = netMode ? netYou : 1;
   bar.innerHTML = activeRelicKeys.map(key => {
     const rk = RELICS[key];
     const cell = g.find(t => t.relic === key);
     const owner = cell ? cell.o : 0;
-    const isOwn = owner === 1;
-    const status = isOwn ? 'у вас' : owner > 1 ? `у ${NAMES[owner].toLowerCase()}` : 'свободна';
+    const isOwn = myOwner > 0 && owner === myOwner;
+    const ownerName = owner > 0 && NAMES[owner] ? NAMES[owner].toLowerCase() : '';
+    const status = isOwn ? 'у вас' : owner > 0 ? `у ${ownerName}` : 'свободна';
     const title = `${rk.name} (${status}): ${rk.desc}`;
-    return `<div class="rb-i${isOwn ? ' own' : ''}" title="${title}">${rk.sym}</div>`;
+    return `<div class="rb-i${isOwn ? ' own' : ''}" data-rk="${key}" title="${title}">${rk.sym}</div>`;
   }).join('');
+  // Поддержка тапа на телефоне: показывает описание реликвии в #relic-tip
+  bar.querySelectorAll('.rb-i').forEach(el => {
+    el.onclick = () => {
+      const tip = $('relic-tip');
+      const txt = el.getAttribute('title') || '';
+      if (tip.style.display !== 'none' && tip.textContent === txt) {
+        tip.style.display = 'none';
+        return;
+      }
+      tip.textContent = txt;
+      tip.style.display = '';
+      if (relicTipTimer) clearTimeout(relicTipTimer);
+      relicTipTimer = setTimeout(() => { tip.style.display = 'none'; }, 4000);
+    };
+  });
 }
 
 /* Добавляет запись в начало журнала и обновляет отображение. */
@@ -1294,45 +1325,45 @@ function start() {
     cs = cs.filter(x => cheb(x, j) >= 2);
   }
 
-  // Масштабируем число реликвий по размеру поля:
-  // 5×5 → 1 реликвия (центр), 6×6–7×7 → 3 реликвии (2 угла + центр), 8×8+ → все 5.
-  const jitter = N <= 6 ? 1 : 2;
-  let anchors;
-  if (N <= 5) anchors = [[N / 2 | 0, N / 2 | 0]];
-  else if (N <= 7) anchors = [[0, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
-  else anchors = [[0, 0], [0, N - 1], [N - 1, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
-  const rKeys = [...RELIC_KEYS];
-  for (let i = rKeys.length - 1; i > 0; i--) {
-    const j = Math.random() * (i + 1) | 0;
-    [rKeys[i], rKeys[j]] = [rKeys[j], rKeys[i]];
-  }
   activeRelicKeys = [];
-  anchors.forEach(([ar, ac], idx) => {
-    let chosen = -1;
-    for (let tries = 0; tries < 40; tries++) {
-      const dr = ((Math.random() * (jitter * 2 + 1)) | 0) - jitter;
-      const dc = ((Math.random() * (jitter * 2 + 1)) | 0) - jitter;
-      const rr = Math.max(0, Math.min(N - 1, ar + dr));
-      const cc = Math.max(0, Math.min(N - 1, ac + dc));
-      const ci = rr * N + cc;
-      if (!g[ci].base && !g[ci].wall && !g[ci].tree && !g[ci].relic) {
-        chosen = ci; break;
+  if (enableRelics) {
+    // 5 реликвий только на больших сетках (12×12+); средним — 3, малым — 1
+    const jitter = N <= 6 ? 1 : 2;
+    let anchors;
+    if (N <= 6) anchors = [[N / 2 | 0, N / 2 | 0]];
+    else if (N <= 10) anchors = [[0, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
+    else anchors = [[0, 0], [0, N - 1], [N - 1, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
+    const rKeys = [...RELIC_KEYS];
+    for (let i = rKeys.length - 1; i > 0; i--) {
+      const j = Math.random() * (i + 1) | 0;
+      [rKeys[i], rKeys[j]] = [rKeys[j], rKeys[i]];
+    }
+    anchors.forEach(([ar, ac], idx) => {
+      let chosen = -1;
+      for (let tries = 0; tries < 40; tries++) {
+        const dr = ((Math.random() * (jitter * 2 + 1)) | 0) - jitter;
+        const dc = ((Math.random() * (jitter * 2 + 1)) | 0) - jitter;
+        const rr = Math.max(0, Math.min(N - 1, ar + dr));
+        const cc = Math.max(0, Math.min(N - 1, ac + dc));
+        const ci = rr * N + cc;
+        if (!g[ci].base && !g[ci].wall && !g[ci].tree && !g[ci].relic) {
+          chosen = ci; break;
+        }
       }
-    }
-    // Запасной поиск ближайшей свободной клетки к якорной точке
-    if (chosen === -1) {
-      let bestD = 1e9;
-      for (let i = 0; i < g.length; i++) {
-        if (g[i].base || g[i].wall || g[i].relic) continue;
-        const d = Math.abs((i / N | 0) - ar) + Math.abs((i % N) - ac);
-        if (d < bestD) { bestD = d; chosen = i; }
+      if (chosen === -1) {
+        let bestD = 1e9;
+        for (let i = 0; i < g.length; i++) {
+          if (g[i].base || g[i].wall || g[i].relic) continue;
+          const d = Math.abs((i / N | 0) - ar) + Math.abs((i % N) - ac);
+          if (d < bestD) { bestD = d; chosen = i; }
+        }
       }
-    }
-    if (chosen !== -1) {
-      g[chosen].relic = rKeys[idx];
-      activeRelicKeys.push(rKeys[idx]);
-    }
-  });
+      if (chosen !== -1) {
+        g[chosen].relic = rKeys[idx];
+        activeRelicKeys.push(rKeys[idx]);
+      }
+    });
+  }
   totalRelics = activeRelicKeys.length;
 
   // Сброс счётчиков и подготовка интерфейса
@@ -2285,6 +2316,7 @@ $('play').onclick = () => {
   BOTS = +$('bt').value;
   showNotation = $('opt-not').checked;
   showLogs = $('opt-log').checked;
+  enableRelics = $('opt-rel').checked;
   showScreen('game');
   start();
 };
@@ -2360,6 +2392,7 @@ function connectNetRoom(code, onReady, mode) {
       $('room-code').textContent = roomCode;
       $('n-sz').value = String(data.N);
       $('n-pl').value = String(data.slots.length);
+      if (typeof data.enableRelics === 'boolean') $('n-rel').checked = data.enableRelics;
       netSlots = data.slots.map(s => ({
         role: s.role === 'human' ? 'wait' : s.role,
         color: s.color,
@@ -2379,6 +2412,10 @@ function renderNetLobby(serverSlots) {
   // Блокируем хостовые настройки размера/числа игроков для не-хостов
   $('n-sz').disabled = !netIsHost;
   $('n-pl').disabled = !netIsHost;
+  $('n-rel').disabled = !netIsHost;
+  $('n-sz').closest('.opt')?.classList.toggle('dim', !netIsHost);
+  $('n-pl').closest('.opt')?.classList.toggle('dim', !netIsHost);
+  $('n-rel-row').classList.toggle('dim', !netIsHost);
 
   const box = $('n-slots');
   box.innerHTML = serverSlots.map((sl, idx) => {
@@ -2466,6 +2503,7 @@ function pushLobbyConfig() {
   netWs.send(JSON.stringify({
     type: 'configure',
     N: +$('n-sz').value,
+    enableRelics: $('n-rel').checked,
     slots: netSlots.map((s, idx) => ({
       role: idx === 0 ? 'host' : (s.role === 'bot' ? 'bot' : 'wait'),
       color: s.color,
@@ -2587,6 +2625,7 @@ $('go-net-create').onclick = () => {
   connectNetRoom(roomCode, () => pushLobbyConfig(), 'create');
 };
 $('n-sz').onchange = () => { if (netMode) pushLobbyConfig(); };
+$('n-rel').onchange = () => { if (netMode) pushLobbyConfig(); };
 $('n-pl').onchange = () => {
   if (netMode) {
     const n = +$('n-pl').value;

@@ -55,6 +55,7 @@ class UpkeepRoom {
 
     // Параметры лобби (до старта партии)
     this.N = 8;
+    this.enableRelics = true;
     this.slots = [
       { role: 'host', color: 1, strat: 'random', connId: null, ready: true,  name: 'Хост' },
       { role: 'wait', color: 2, strat: 'random', connId: null, ready: false, name: 'Игрок 2' },
@@ -296,36 +297,39 @@ class UpkeepRoom {
       cs = cs.filter(x => this.cheb(x, j) >= 2);
     }
 
-    const jitter = N <= 6 ? 1 : 2;
-    const anchors = N <= 5
-      ? [[N / 2 | 0, N / 2 | 0]]
-      : N <= 7
-        ? [[0, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]]
-        : [[0, 0], [0, N - 1], [N - 1, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
-    const rKeys = [...RELIC_KEYS];
-    for (let i = rKeys.length - 1; i > 0; i--) {
-      const j = Math.random() * (i + 1) | 0;
-      [rKeys[i], rKeys[j]] = [rKeys[j], rKeys[i]];
-    }
     this.activeRelicKeys = [];
-    anchors.forEach(([ar, ac], idx) => {
-      let chosen = -1;
-      for (let tries = 0; tries < 40; tries++) {
-        const rr = Math.max(0, Math.min(N - 1, ar + ((Math.random() * (jitter * 2 + 1)) | 0) - jitter));
-        const cc = Math.max(0, Math.min(N - 1, ac + ((Math.random() * (jitter * 2 + 1)) | 0) - jitter));
-        const ci = rr * N + cc;
-        if (!this.g[ci].base && !this.g[ci].wall && !this.g[ci].tree && !this.g[ci].relic) { chosen = ci; break; }
+    if (this.enableRelics) {
+      // 5 реликвий только на больших сетках (12×12+); средним — 3, малым — 1
+      const jitter = N <= 6 ? 1 : 2;
+      const anchors = N <= 6
+        ? [[N / 2 | 0, N / 2 | 0]]
+        : N <= 10
+          ? [[0, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]]
+          : [[0, 0], [0, N - 1], [N - 1, 0], [N - 1, N - 1], [N / 2 | 0, N / 2 | 0]];
+      const rKeys = [...RELIC_KEYS];
+      for (let i = rKeys.length - 1; i > 0; i--) {
+        const j = Math.random() * (i + 1) | 0;
+        [rKeys[i], rKeys[j]] = [rKeys[j], rKeys[i]];
       }
-      if (chosen === -1) {
-        let bestD = 1e9;
-        for (let i = 0; i < this.g.length; i++) {
-          if (this.g[i].base || this.g[i].wall || this.g[i].relic) continue;
-          const d = Math.abs((i / N | 0) - ar) + Math.abs((i % N) - ac);
-          if (d < bestD) { bestD = d; chosen = i; }
+      anchors.forEach(([ar, ac], idx) => {
+        let chosen = -1;
+        for (let tries = 0; tries < 40; tries++) {
+          const rr = Math.max(0, Math.min(N - 1, ar + ((Math.random() * (jitter * 2 + 1)) | 0) - jitter));
+          const cc = Math.max(0, Math.min(N - 1, ac + ((Math.random() * (jitter * 2 + 1)) | 0) - jitter));
+          const ci = rr * N + cc;
+          if (!this.g[ci].base && !this.g[ci].wall && !this.g[ci].tree && !this.g[ci].relic) { chosen = ci; break; }
         }
-      }
-      if (chosen !== -1) { this.g[chosen].relic = rKeys[idx]; this.activeRelicKeys.push(rKeys[idx]); }
-    });
+        if (chosen === -1) {
+          let bestD = 1e9;
+          for (let i = 0; i < this.g.length; i++) {
+            if (this.g[i].base || this.g[i].wall || this.g[i].relic) continue;
+            const d = Math.abs((i / N | 0) - ar) + Math.abs((i % N) - ac);
+            if (d < bestD) { bestD = d; chosen = i; }
+          }
+        }
+        if (chosen !== -1) { this.g[chosen].relic = rKeys[idx]; this.activeRelicKeys.push(rKeys[idx]); }
+      });
+    }
     this.totalRelics = this.activeRelicKeys.length;
 
     this.rel = Array.from({ length: PL + 1 }, (_, a) =>
@@ -542,6 +546,7 @@ class UpkeepRoom {
       type: 'lobby',
       roomId: this.room.id,
       N: this.N,
+      enableRelics: this.enableRelics,
       slots: this.slots.map((s, idx) => ({
         idx: idx + 1,
         role: s.role,
@@ -636,6 +641,7 @@ class UpkeepRoom {
 
     if (msg.type === 'configure' && isHost && !this.started) {
       if (typeof msg.N === 'number' && msg.N >= 5 && msg.N <= 16) this.N = msg.N;
+      if (typeof msg.enableRelics === 'boolean') this.enableRelics = msg.enableRelics;
       if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8) {
         this.slots = msg.slots.map((s, idx) => {
           const prev = this.slots[idx];
