@@ -1411,6 +1411,7 @@ function start() {
 /* Проверяет условия выбывания игрока и окончания партии.
    Возвращает true только когда игра полностью завершена (остался 1 победитель). */
 function check() {
+  if (netMode) return over;
   const y = cnt(1);
   const alive = alivePlayers();
 
@@ -1669,6 +1670,20 @@ function startHold(i) {
 function rightClickAct(i) {
   stopHold();
   if (over || busy || playerOut) return;
+  if (netMode && netWs && netWs.readyState === 1) {
+    const t = g[i];
+    if (!t || t.fog) return;
+    let tries = (t.o === netYou && t.base) ? 5 : 10;
+    let rem = ap;
+    for (let k = 0; k < tries && rem >= 1; k++) {
+      const c = cost(i, netYou);
+      if (c > rem) break;
+      netWs.send(JSON.stringify({ type: 'act', cell: i }));
+      rem -= c;
+      if (t.o !== netYou && t.o !== 0 && k >= (t.def || 0)) break;
+    }
+    return;
+  }
   const t = g[i];
   if (t.o === 1 && t.base) {
     if (t.lvl < MAXL && !isBaseSurrounded(i, 1)) { act(i); return; }
@@ -1694,6 +1709,12 @@ function rightClickAct(i) {
 
 /* Обработчик клика игрока по клетке i. Возвращает код выполненного действия (или null). */
 function act(i) {
+  if (netMode) {
+    if (netWs && netWs.readyState === 1 && !over && !busy && !playerOut) {
+      netWs.send(JSON.stringify({ type: 'act', cell: i }));
+    }
+    return null;
+  }
   if (over || busy || playerOut) return;
   // Понятная подсказка, если игрок кликнул по своей базе, которая ещё не окружена
   if (g[i].o === 1 && g[i].base && g[i].lvl < MAXL && !isBaseSurrounded(i, 1)) {
@@ -2132,6 +2153,12 @@ function aiTurn(who, done) {
    Если игрок выбыл (playerOut === true), боты автоматически начинают следующий
    раунд до тех пор, пока не останется один победитель. */
 function endTurn() {
+  if (netMode) {
+    if (netWs && netWs.readyState === 1 && !over && !busy && !playerOut) {
+      netWs.send(JSON.stringify({ type: 'end_turn' }));
+    }
+    return;
+  }
   if (over || busy) return;
   stopHold();
   busy = true;
@@ -2334,7 +2361,7 @@ $('play').onclick = () => {
   showScreen('game');
   start();
 };
-$('end').onclick = endTurn;
+$('end').onclick = () => endTurn();
 $('new').onclick = start;
 $('tomenu').onclick = () => {
   gid++;
