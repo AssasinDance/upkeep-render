@@ -455,7 +455,7 @@ select:disabled{opacity:.42;cursor:default}
   </div>
   <button class="b big" id="play" style="margin:6px 0 18px">Играть</button>
   <label class="opt chk" for="opt-not"><span>Показывать нотацию</span><input type="checkbox" id="opt-not"></label>
-  <label class="opt chk" for="opt-rel"><span>Включить реликвии</span><input type="checkbox" id="opt-rel" checked></label>
+  <label class="opt chk" for="opt-rel"><span>Включить реликвии</span><input type="checkbox" id="opt-rel"></label>
   <label class="opt chk" for="opt-log"><span>Показывать логи</span><input type="checkbox" id="opt-log"></label>
   <button class="b back-btn" id="solo-back">Назад</button>
 </main>
@@ -505,7 +505,7 @@ select:disabled{opacity:.42;cursor:default}
       <option value="8">8</option>
     </select>
   </div>
-  <label class="opt chk" for="n-rel" id="n-rel-row"><span>Включить реликвии</span><input type="checkbox" id="n-rel" checked></label>
+  <label class="opt chk" for="n-rel" id="n-rel-row"><span>Включить реликвии</span><input type="checkbox" id="n-rel"></label>
   <div id="n-slots"></div>
   <div class="net-note" id="net-status">Локальное лобби: для реальной игры по интернету потребуется подключить WebSocket-сервер.</div>
   <div class="menu-stack">
@@ -543,6 +543,7 @@ select:disabled{opacity:.42;cursor:default}
     <button class="b" id="spd">Скорость: 1×</button>
     <button class="b" id="new">Новая игра</button>
     <button class="b" id="tomenu">В меню</button>
+    <button class="b" id="tolobby" style="display:none">В лобби</button>
   </div>
   <div class="log-wrap" id="log-wrap" style="display:none">
     <div class="log-head"><span>Журнал действий</span><span id="logc">0</span></div>
@@ -645,7 +646,7 @@ let activeOwner = 1; // Чей сейчас ход (1 = игрок, 2..PL = бо
 let lastIdx = -1;   // Индекс клетки последнего действия (для анимации подсветки)
 let showNotation = false; // Показывать ли оси координат (A–P, 1–16) вокруг сетки
 let showLogs = false;     // Показывать ли панель журнала действий под игрой
-let enableRelics = true;  // Включены ли реликвии на карте
+let enableRelics = false; // Включены ли реликвии на карте (по умолчанию выключены)
 let relicTipTimer = null;
 let scoreHistory = []; // История счёта по раундам для графика в модалке итогов
 let audioCtx = null;   // Лениво инициализируемый AudioContext для процедурных звуков
@@ -2208,8 +2209,17 @@ function buildCols() {
 buildCols();
 $('bt').onchange = buildCols;
 $('spd').onclick = () => {
+  if (netMode) {
+    if (netIsHost && netWs && netWs.readyState === 1) netWs.send(JSON.stringify({ type: 'set_speed' }));
+    return;
+  }
   spdIdx = (spdIdx + 1) % SPEEDS.length;
   $('spd').textContent = 'Скорость: ' + SPEEDS[spdIdx].label;
+};
+$('tolobby').onclick = () => {
+  if (netMode && netIsHost && netWs && netWs.readyState === 1) {
+    netWs.send(JSON.stringify({ type: 'return_lobby' }));
+  }
 };
 /* Переключение между экранами меню и игрой */
 const SCREENS = ['menu-home', 'menu-solo', 'menu-net', 'menu-net-create', 'menu-net-join', 'game'];
@@ -2317,6 +2327,10 @@ $('play').onclick = () => {
   showNotation = $('opt-not').checked;
   showLogs = $('opt-log').checked;
   enableRelics = $('opt-rel').checked;
+  $('new').style.display = '';
+  $('tomenu').style.display = '';
+  $('tolobby').style.display = 'none';
+  $('spd').disabled = false;
   showScreen('game');
   start();
 };
@@ -2413,6 +2427,8 @@ function renderNetLobby(serverSlots) {
   $('n-sz').disabled = !netIsHost;
   $('n-pl').disabled = !netIsHost;
   $('n-rel').disabled = !netIsHost;
+  $('n-rel').tabIndex = netIsHost ? 0 : -1;
+  $('n-rel-row').style.pointerEvents = netIsHost ? '' : 'none';
   $('n-sz').closest('.opt')?.classList.toggle('dim', !netIsHost);
   $('n-pl').closest('.opt')?.classList.toggle('dim', !netIsHost);
   $('n-rel-row').classList.toggle('dim', !netIsHost);
@@ -2519,6 +2535,19 @@ function applyServerState(st) {
   BOTS = PL - 1;
   turn = st.turn;
   activeOwner = st.activeOwner;
+  netIsHost = !!st.isHost;
+  if (typeof st.spdIdx === 'number') {
+    spdIdx = st.spdIdx;
+    $('spd').textContent = 'Скорость: ' + SPEEDS[spdIdx].label;
+  }
+  // В сетевой игре скрываем «Новая игра» и «В меню», показываем «В лобби»
+  $('new').style.display = 'none';
+  $('tomenu').style.display = 'none';
+  $('tolobby').style.display = '';
+  $('tolobby').disabled = !netIsHost;
+  $('tolobby').title = netIsHost ? 'Вернуть всех игроков в лобби комнаты' : 'Только хост может вернуть комнату в лобби';
+  $('spd').disabled = !netIsHost;
+  $('spd').title = netIsHost ? 'Скорость хода ботов' : 'Скорость ботов настраивает только хост';
   ap = st.ap;
   over = st.over;
   busy = st.activeOwner !== st.you;
@@ -2539,11 +2568,11 @@ function applyServerState(st) {
   // Переводим полученные от сервера клетки в локальный массив g (скрытые помечаем fog)
   g = st.cells.map(c => c.fog ? { o: 0, base: false, def: 0, fog: true } : c);
 
-  if (sizeChanged) {
+  if (sizeChanged || $('game').style.display === 'none') {
     showNotation = $('opt-not').checked;
     showLogs = $('opt-log').checked;
     $('log-wrap').style.display = showLogs ? '' : 'none';
-    buildGrid();
+    if (sizeChanged) buildGrid();
     showScreen('game');
   }
   renderLog();
@@ -2585,9 +2614,18 @@ function renderNetBoard(st) {
   $('end').disabled = over || st.activeOwner !== st.you || playerOut;
   $('sc').innerHTML = Array.from({ length: PL }, (_, k) => k + 1).map(o => {
     const n = st.scores[o] || 0;
-    const strat = st.strats[o] ? ' pat-' + st.strats[o] : '';
+    const stratKey = st.strats[o] || '';
+    const strat = stratKey ? ' pat-' + stratKey : '';
+    const stratTxt = stratKey && S[stratKey] ? ` — ${S[stratKey].d}` : '';
+    let relTxt = '';
+    if (stratKey && st.rel && st.rel[o]) {
+      const rv = typeof st.rel[o][st.you] === 'number' ? st.rel[o][st.you] : 0;
+      relTxt = ` · Отношение к вам: ${rv > 0 ? '+' + rv : rv}`;
+    }
+    const rCnt = countRelics(o);
+    const relicTxt = rCnt > 0 ? ` · Реликвий: ${rCnt}/${totalRelics}` : '';
     const cls = 'sc-i' + strat + (!over && o === activeOwner && n > 0 ? ' cur' : '') + (n === 0 ? ' out' : '');
-    return `<span class="${cls}" style="background-color:var(--p${o})" title="${NAMES[o]}: ${n}">${n}</span>`;
+    return `<span class="${cls}" style="background-color:var(--p${o})" title="${NAMES[o]}: ${n}${stratTxt}${relTxt}${relicTxt}">${n}</span>`;
   }).join('');
 }
 

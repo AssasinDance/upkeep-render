@@ -55,7 +55,10 @@ class UpkeepRoom {
 
     // Параметры лобби (до старта партии)
     this.N = 8;
-    this.enableRelics = true;
+    this.enableRelics = false;
+    this.spdIdx = 0; // 0: 1× (200ms), 1: 3× (60ms), 2: Мгнов. (0ms)
+    this.botTimer = null;
+    this.matchId = 0;
     this.slots = [
       { role: 'host', color: 1, strat: 'random', connId: null, ready: true,  name: 'Хост' },
       { role: 'wait', color: 2, strat: 'random', connId: null, ready: false, name: 'Игрок 2' },
@@ -79,6 +82,10 @@ class UpkeepRoom {
     this.logs = [];
     this.scoreHistory = [];
     this.winner = 0;
+  }
+
+  stopBotTimer() {
+    if (this.botTimer) { clearTimeout(this.botTimer); this.botTimer = null; }
   }
 
   /* --- Утилиты сетки --- */
@@ -242,6 +249,8 @@ class UpkeepRoom {
 
   /* --- Генерация карты и старт партии --- */
   startMatch() {
+    this.stopBotTimer();
+    this.matchId++;
     const N = this.N, PL = this.slots.length;
     const ks = ['aggro', 'safe', 'uni'];
     this.strats = {};
@@ -428,7 +437,127 @@ class UpkeepRoom {
   }
 
   advanceTurn() {
-    if (this.over) return;
+    if (this.over || !this.started) return;
+    const PL = this.slots.length;
+    let next = this.activeOwner;
+    for (let step = 0; step < PL; step++) {
+      next++;
+      if (next > PL) {
+        next = 1;
+        this.turn++;
+        this.recordScores();
+        this.decayRelations();
+        this.penalizeLeader();
+      }
+      if (this.cnt(next) > 0) break;
+    }
+    this.activeOwner = next;
+    this.ap = this.apFor(next);
+    // Сбрасываем выделение последней клетки при передаче хода живому игроку
+    if (this.slots[next - 1].role !== 'bot') this.lastIdx = -1;
+    this.lastMsg = `Ход: ${COLN[this.slots[next - 1].color]}`;
+    this.broadcastState();
+    this.maybeRunBots();
+  }
+
+  /* Выбор одного шага ИИ бота who (с учётом тумана войны, реликвий и отношений) */
+  pickBotMove(who, left) {
+    const Q = S[this.strats[who] || 'uni'];
+    const vis = this.getVisibleSet(who);
+    let best = null, bs = -1e9;
+    for (let j = 0; j < this.g.length; j++) {
+      if (vis && !vis.has(j)) continue;
+      if (!this.canAct(j, who) || this.cost(j, who) > left) continue;
+      const t = this.g[j], nbs = this.nb(j);
+      let s;
+      if (t.o === who) {
+        if (t.base) { s = Q.up - t.lvl * 0.45 + Math.random() * 0.35; if (s < 0.6) continue; }
+        else if (this.findMaxBaseNeighbor(j, who) !== -1) { s = Q.split - t.def * 0.5 + Math.random() * 0.35; if (s < Q.splitMin) continue; }
+        else {
+          if (t.def >= Q.maxDef) continue;
+          const adjE = nbs.filter(k => this.g[k].o !== 0 && this.g[k].o !== who).length;
+          const nearBase = nbs.some(k => this.g[k].base && this.g[k].o === who);
+          if (adjE === 0 && !((t.tree || nearBase) && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
+          const adjOpenBase = nearBase && nbs.some(k => this.g[k].o === who && this.g[k].base && this.nb(k).some(n => this.g[n].o === 0 && !this.g[n].wall));
+          s = adjE * Q.fw - (t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0)) + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0) - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
+          if (s < Q.fth) continue;
+        }
+      } else {
+        const isEnemy = t.o !== 0;
+        const anger = isEnemy ? Math.max(0, -this.rel[who][t.o]) : 0;
+        const canBreakNow = isEnemy && left >= 2 + t.def;
+        const nearOwnBase = nbs.some(k => this.g[k].o === who && this.g[k].base);
+        s = (isEnemy ? 2.2 + Q.atk : 1.5) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
+        if (anger > 0) s += Math.min(24, anger * 0.9);
+        else if (isEnemy && this.rel[who][t.o] > 0) s -= this.rel[who][t.o] * 0.14;
+        if (!isEnemy && nearOwnBase) s += Q.closeRing;
+        if (isEnemy && nearOwnBase) s += Q.defBaseUrg;
+        if (t.base) s += Q.base + (!isEnemy ? 12 : canBreakNow ? 10 : 0);
+        if (t.relic) s += 12 + (!isEnemy ? 5 : 2);
+        if (t.tree) s += Q.tree + (canBreakNow ? 5.5 : 0);
+        if (t.wall) s += 4.2;
+        if (isEnemy && !canBreakNow) s -= 6;
+      }
+      if (s > bs) { bs = s; best = j; }
+    }
+    return best;
+  }
+
+  /* Асинхронный запуск ходов ботов с учётом скорости хоста (1× / 3× / Мгнов.) */
+  maybeRunBots() {
+    this.stopBotTimer();
+    if (this.over || !this.started) return;
+    if (this.slots[this.activeOwner - 1].role !== 'bot') return;
+    const mid = this.matchId;
+    const speeds = [220, 65, 0];
+    const delay = speeds[this.spdIdx] ?? 220;
+
+    if (delay === 0) {
+      // Мгновенный режим
+      let guard = 0;
+      while (!this.over && this.slots[this.activeOwner - 1].role === 'bot' && guard++ < 40) {
+        this.runBotTurnInstant(this.activeOwner);
+        if (this.over) break;
+        this.stepNextOwner();
+      }
+      if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
+      this.broadcastState();
+      return;
+    }
+
+    const who = this.activeOwner;
+    let left = this.apFor(who), steps = 0;
+    const tick = () => {
+      if (this.matchId !== mid || this.over || !this.started) return;
+      const best = left >= 0 && steps++ < 180 ? this.pickBotMove(who, left) : null;
+      if (best === null) {
+        this.stepNextOwner();
+        if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
+        this.broadcastState();
+        this.maybeRunBots();
+        return;
+      }
+      const prevOwner = this.g[best].o;
+      const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
+      left -= this.cost(best, who);
+      const { r, src } = this.applyAction(best, who);
+      if (r === 'mine') left += 1;
+      let relNote = '';
+      if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
+        const d = this.penalizeRelation(prevOwner, who, this.g[best], prevBaseLvl);
+        relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
+      }
+      this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote);
+      if (r === 'strip') this.pruneDisconnected();
+      this.lastIdx = best;
+      this.checkWinner();
+      this.broadcastState();
+      if (!this.over) this.botTimer = setTimeout(tick, speeds[this.spdIdx] ?? 220);
+    };
+    this.botTimer = setTimeout(tick, delay);
+  }
+
+  stepNextOwner() {
     const PL = this.slots.length;
     let next = this.activeOwner;
     for (let step = 0; step < PL; step++) {
@@ -445,76 +574,12 @@ class UpkeepRoom {
     this.activeOwner = next;
     this.ap = this.apFor(next);
     this.lastMsg = `Ход: ${COLN[this.slots[next - 1].color]}`;
-    this.broadcastState();
-    this.maybeRunBots();
   }
 
-  /* --- Упрощённый, но сильный ИИ ботов на сервере (с Дейкстрой и туманом войны) --- */
-  maybeRunBots() {
-    let guard = 0;
-    while (!this.over && this.slots[this.activeOwner - 1].role === 'bot' && guard++ < 40) {
-      this.runBotTurn(this.activeOwner);
-      if (this.over) break;
-      const PL = this.slots.length;
-      let next = this.activeOwner;
-      for (let step = 0; step < PL; step++) {
-        next++;
-        if (next > PL) {
-          next = 1;
-          this.turn++;
-          this.recordScores();
-          this.decayRelations();
-          this.penalizeLeader();
-        }
-        if (this.cnt(next) > 0) break;
-      }
-      this.activeOwner = next;
-      this.ap = this.apFor(next);
-    }
-    this.broadcastState();
-  }
-
-  runBotTurn(who) {
-    const Q = S[this.strats[who] || 'uni'];
+  runBotTurnInstant(who) {
     let left = this.apFor(who), steps = 0;
     while (left >= 0 && !this.over && steps++ < 180) {
-      const vis = this.getVisibleSet(who);
-      let best = null, bs = -1e9;
-      for (let j = 0; j < this.g.length; j++) {
-        if (vis && !vis.has(j)) continue;
-        if (!this.canAct(j, who) || this.cost(j, who) > left) continue;
-        const t = this.g[j], nbs = this.nb(j);
-        let s;
-        if (t.o === who) {
-          if (t.base) { s = Q.up - t.lvl * 0.45 + Math.random() * 0.35; if (s < 0.6) continue; }
-          else if (this.findMaxBaseNeighbor(j, who) !== -1) { s = Q.split - t.def * 0.5 + Math.random() * 0.35; if (s < Q.splitMin) continue; }
-          else {
-            if (t.def >= Q.maxDef) continue;
-            const adjE = nbs.filter(k => this.g[k].o !== 0 && this.g[k].o !== who).length;
-            const nearBase = nbs.some(k => this.g[k].base && this.g[k].o === who);
-            if (adjE === 0 && !((t.tree || nearBase) && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
-            const adjOpenBase = nearBase && nbs.some(k => this.g[k].o === who && this.g[k].base && this.nb(k).some(n => this.g[n].o === 0 && !this.g[n].wall));
-            s = adjE * Q.fw - (t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0)) + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0) - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
-            if (s < Q.fth) continue;
-          }
-        } else {
-          const isEnemy = t.o !== 0;
-          const anger = isEnemy ? Math.max(0, -this.rel[who][t.o]) : 0;
-          const canBreakNow = isEnemy && left >= 2 + t.def;
-          const nearOwnBase = nbs.some(k => this.g[k].o === who && this.g[k].base);
-          s = (isEnemy ? 2.2 + Q.atk : 1.5) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
-          if (anger > 0) s += Math.min(24, anger * 0.9);
-          else if (isEnemy && this.rel[who][t.o] > 0) s -= this.rel[who][t.o] * 0.14;
-          if (!isEnemy && nearOwnBase) s += Q.closeRing;
-          if (isEnemy && nearOwnBase) s += Q.defBaseUrg;
-          if (t.base) s += Q.base + (!isEnemy ? 12 : canBreakNow ? 10 : 0);
-          if (t.relic) s += 12 + (!isEnemy ? 5 : 2);
-          if (t.tree) s += Q.tree + (canBreakNow ? 5.5 : 0);
-          if (t.wall) s += 4.2;
-          if (isEnemy && !canBreakNow) s -= 6;
-        }
-        if (s > bs) { bs = s; best = j; }
-      }
+      const best = this.pickBotMove(who, left);
       if (best === null) break;
       const prevOwner = this.g[best].o;
       const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
@@ -583,6 +648,8 @@ class UpkeepRoom {
         scores,
         turn: this.turn,
         activeOwner: this.activeOwner,
+        isHost: conn.id === this.hostConnId,
+        spdIdx: this.spdIdx,
         ap: this.activeOwner === you ? this.ap : 0,
         income: you > 0 ? this.apFor(you) : 0,
         rel: this.rel,
@@ -716,6 +783,27 @@ class UpkeepRoom {
 
     if (msg.type === 'end_turn' && this.started && !this.over && you === this.activeOwner) {
       this.advanceTurn();
+      return;
+    }
+
+    // Только хост может менять скорость ботов во время сетевой игры
+    if (msg.type === 'set_speed' && isHost) {
+      this.spdIdx = (this.spdIdx + 1) % 3;
+      this.broadcastState();
+      return;
+    }
+
+    // Возврат всей комнаты обратно в лобби (только хост)
+    if (msg.type === 'return_lobby' && isHost) {
+      this.stopBotTimer();
+      this.matchId++;
+      this.started = false;
+      this.over = false;
+      this.lastIdx = -1;
+      this.slots.forEach((s, idx) => {
+        s.ready = idx === 0 || s.role === 'bot';
+      });
+      this.broadcastLobby();
       return;
     }
 
