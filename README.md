@@ -27,4 +27,3 @@ npm start
 ```
 
 Откройте `http://localhost:3000` в двух вкладках браузера.
-"# upkeep-render" 

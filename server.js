@@ -56,10 +56,10 @@ class UpkeepRoom {
     // Параметры лобби (до старта партии)
     this.N = 8;
     this.slots = [
-      { role: 'host', color: 1, strat: 'random', connId: null, name: 'Хост' },
-      { role: 'wait', color: 2, strat: 'random', connId: null, name: 'Игрок 2' },
-      { role: 'bot',  color: 3, strat: 'random', connId: null, name: 'Зелёный' },
-      { role: 'bot',  color: 4, strat: 'random', connId: null, name: 'Жёлтый' }
+      { role: 'host', color: 1, strat: 'random', connId: null, ready: true,  name: 'Хост' },
+      { role: 'wait', color: 2, strat: 'random', connId: null, ready: false, name: 'Игрок 2' },
+      { role: 'bot',  color: 3, strat: 'random', connId: null, ready: true,  name: 'Зелёный' },
+      { role: 'bot',  color: 4, strat: 'random', connId: null, ready: true,  name: 'Жёлтый' }
     ];
 
     // Игровое состояние (инициализируется в startMatch)
@@ -548,6 +548,7 @@ class UpkeepRoom {
         color: s.color,
         strat: s.strat,
         occupied: !!s.connId,
+        ready: s.role === 'host' || s.role === 'bot' ? true : !!s.ready,
         name: s.name
       })),
       hostConnId: this.hostConnId
@@ -597,11 +598,15 @@ class UpkeepRoom {
     if (!this.hostConnId) {
       this.hostConnId = conn.id;
       this.slots[0].connId = conn.id;
+      this.slots[0].role = 'host';
+      this.slots[0].ready = true;
     } else if (!this.started) {
-      const openIdx = this.slots.findIndex(s => s.role === 'wait' && !s.connId);
+      // Ищем любой свободный слот игрока (wait или освободившийся human)
+      const openIdx = this.slots.findIndex((s, i) => i > 0 && (s.role === 'wait' || s.role === 'human') && !s.connId);
       if (openIdx !== -1) {
         this.slots[openIdx].connId = conn.id;
         this.slots[openIdx].role = 'human';
+        this.slots[openIdx].ready = false;
       }
     }
     if (this.started) this.broadcastState();
@@ -612,11 +617,13 @@ class UpkeepRoom {
     const idx = this.slots.findIndex(s => s.connId === conn.id);
     if (idx !== -1 && !this.started) {
       this.slots[idx].connId = null;
+      this.slots[idx].ready = false;
       if (idx !== 0) this.slots[idx].role = 'wait';
     }
     if (conn.id === this.hostConnId) {
       const nextHuman = this.slots.find(s => s.connId);
       this.hostConnId = nextHuman ? nextHuman.connId : null;
+      if (nextHuman) { nextHuman.role = 'host'; nextHuman.ready = true; }
     }
     if (!this.started) this.broadcastLobby();
   }
@@ -630,21 +637,45 @@ class UpkeepRoom {
     if (msg.type === 'configure' && isHost && !this.started) {
       if (typeof msg.N === 'number' && msg.N >= 5 && msg.N <= 16) this.N = msg.N;
       if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8) {
-        this.slots = msg.slots.map((s, idx) => ({
-          role: idx === 0 ? 'host' : (s.role === 'bot' ? 'bot' : (this.slots[idx]?.connId ? 'human' : 'wait')),
-          color: Math.max(1, Math.min(8, +s.color || idx + 1)),
-          strat: ['random', 'aggro', 'safe', 'uni'].includes(s.strat) ? s.strat : 'random',
-          connId: idx === 0 ? this.hostConnId : (this.slots[idx]?.connId || null),
-          name: COLN[Math.max(1, Math.min(8, +s.color || idx + 1))]
-        }));
+        this.slots = msg.slots.map((s, idx) => {
+          const prev = this.slots[idx];
+          const keepConn = idx === 0 ? this.hostConnId : (prev?.connId || null);
+          const role = idx === 0 ? 'host' : (keepConn ? 'human' : (s.role === 'bot' ? 'bot' : 'wait'));
+          const color = Math.max(1, Math.min(8, +s.color || idx + 1));
+          return {
+            role,
+            color,
+            strat: ['random', 'aggro', 'safe', 'uni'].includes(s.strat) ? s.strat : 'random',
+            connId: keepConn,
+            ready: role === 'host' || role === 'bot' ? true : !!prev?.ready,
+            name: COLN[color]
+          };
+        });
       }
+      this.broadcastLobby();
+      return;
+    }
+
+    // Любой подключённый не-хост может менять ТОЛЬКО свой цвет
+    if (msg.type === 'set_color' && !this.started && you > 0) {
+      const c = Math.max(1, Math.min(8, +msg.color || 1));
+      this.slots[you - 1].color = c;
+      this.slots[you - 1].name = COLN[c];
+      this.broadcastLobby();
+      return;
+    }
+
+    // Переключение кнопки «Готов» для подключённых игроков (не хоста)
+    if (msg.type === 'toggle_ready' && !this.started && you > 0 && !isHost) {
+      this.slots[you - 1].ready = !this.slots[you - 1].ready;
       this.broadcastLobby();
       return;
     }
 
     if (msg.type === 'start' && isHost && !this.started) {
       const waiting = this.slots.some(s => s.role === 'wait' && !s.connId);
-      if (waiting) return;
+      const unready = this.slots.some(s => s.role === 'human' && s.connId && !s.ready);
+      if (waiting || unready) return;
       this.startMatch();
       return;
     }
@@ -757,7 +788,7 @@ wss.on('connection', (ws, req) => {
     ws.close(1008, 'Invalid room path');
     return;
   }
-  const roomId = decodeURIComponent(m[1]).toUpperCase().slice(0, 24);
+  const roomId = decodeURIComponent(m[1]).trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
   const entry = getOrCreateRoom(roomId);
   ws.id = randomUUID();
   entry.conns.add(ws);

@@ -2259,7 +2259,7 @@ $('copy-code').onclick = () => {
   setTimeout(() => { $('copy-code').textContent = 'Копировать'; }, 1200);
 };
 $('join-go').onclick = () => {
-  const val = $('join-code').value.trim().toUpperCase();
+  const val = normalizeCode($('join-code').value);
   if (!val) { $('join-msg').textContent = 'Введите код комнаты.'; return; }
   if (roomCode && val === roomCode) {
     $('join-msg').textContent = 'Вы уже в этой комнате — используйте экран создания.';
@@ -2310,9 +2310,12 @@ let netMode = false;
 let netYou = 0;
 let netIsHost = false;
 
+function normalizeCode(code) {
+  return String(code || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+}
 function wsUrlForRoom(code) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/parties/main/${encodeURIComponent(code)}`;
+  return `${proto}//${location.host}/parties/main/${encodeURIComponent(normalizeCode(code))}`;
 }
 
 function closeNet() {
@@ -2366,22 +2369,29 @@ function connectNetRoom(code, onReady) {
 }
 
 function renderNetLobby(serverSlots) {
+  // Блокируем хостовые настройки размера/числа игроков для не-хостов
+  $('n-sz').disabled = !netIsHost;
+  $('n-pl').disabled = !netIsHost;
+
   const box = $('n-slots');
   box.innerHTML = serverSlots.map((sl, idx) => {
+    const isMe = (idx + 1) === netYou;
     const roleLabel = sl.role === 'host'
-      ? 'Вы (хост)'
+      ? (isMe ? 'Вы (хост)' : 'Хост')
       : sl.role === 'human'
-        ? 'Игрок (подключён)'
+        ? (isMe ? 'Вы' : 'Игрок')
         : sl.role === 'bot'
           ? 'Бот'
           : 'Игрок (ожидание)';
-    const roleSel = idx === 0 || !netIsHost
-      ? `<span style="opacity:.85;font-size:.8rem">${roleLabel}</span>`
+    const roleSel = idx === 0 || !netIsHost || sl.occupied
+      ? `<span style="opacity:.9;font-size:.8rem">${roleLabel}</span>`
       : `<select data-act="role" data-i="${idx}">
            <option value="bot"${sl.role === 'bot' ? ' selected' : ''}>Бот</option>
-           <option value="wait"${sl.role === 'wait' || sl.role === 'human' ? ' selected' : ''}>Игрок${sl.occupied ? ' ✓' : ' (ожидание)'}</option>
+           <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>Игрок (ожидание)</option>
          </select>`;
-    const colSel = `<select data-act="color" data-i="${idx}"${!netIsHost ? ' disabled' : ''}>` +
+    // Не-хост может менять ТОЛЬКО свой собственный цвет; хост — любой цвет
+    const canEditColor = netIsHost || isMe;
+    const colSel = `<select data-act="color" data-i="${idx}"${canEditColor ? '' : ' disabled'}>` +
       Array.from({ length: 8 }, (_, k) => k + 1)
         .map(c => `<option value="${c}"${sl.color === c ? ' selected' : ''}>${COLN[c]}</option>`).join('') +
       '</select>';
@@ -2392,26 +2402,56 @@ function renderNetLobby(serverSlots) {
            <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>Осторожный</option>
            <option value="uni"${sl.strat === 'uni' ? ' selected' : ''}>Универсал</option>
          </select>`
-      : `<span style="opacity:.65;font-size:.78rem">${sl.occupied ? 'подключён' : 'ожидание…'}</span>`;
+      : (sl.role === 'host'
+          ? '<span style="color:#4cb36b;font-weight:700;font-size:.78rem">готов ✓</span>'
+          : (sl.occupied
+              ? `<span style="color:${sl.ready ? '#4cb36b' : '#dfa12a'};font-weight:700;font-size:.78rem">${sl.ready ? 'готов ✓' : 'не готов'}</span>`
+              : '<span style="opacity:.6;font-size:.78rem">ожидание…</span>'));
     return `<div class="n-slot">
       <i class="n-dot" style="background:var(--c${sl.color})"></i>
       ${roleSel}${colSel}${stratSel}
     </div>`;
   }).join('');
-  if (netIsHost) {
-    box.querySelectorAll('select').forEach(sel => {
-      sel.onchange = () => {
-        const i = +sel.dataset.i, a = sel.dataset.act;
+
+  box.querySelectorAll('select').forEach(sel => {
+    sel.onchange = () => {
+      const i = +sel.dataset.i, a = sel.dataset.act;
+      if (!netIsHost && a === 'color' && (i + 1) === netYou) {
+        netWs && netWs.readyState === 1 && netWs.send(JSON.stringify({ type: 'set_color', color: +sel.value }));
+        return;
+      }
+      if (netIsHost) {
         netSlots[i][a] = a === 'color' ? +sel.value : sel.value;
         pushLobbyConfig();
-      };
-    });
-  }
+      }
+    };
+  });
+
   const waiting = serverSlots.filter(s => s.role === 'wait' && !s.occupied).length;
-  $('net-start').disabled = !netIsHost || waiting > 0;
-  $('net-status').textContent = waiting > 0
-    ? `Ожидаем подключения игроков: ${waiting}. Поделитесь кодом ${roomCode}.`
-    : (netIsHost ? 'Все игроки в комнате — можно запускать игру!' : 'Ожидаем запуска партии хостом…');
+  const unready = serverSlots.filter(s => s.role === 'human' && s.occupied && !s.ready).length;
+  const meSlot = serverSlots[netYou - 1];
+  const startBtn = $('net-start');
+
+  if (netIsHost) {
+    startBtn.textContent = 'Запустить игру';
+    startBtn.disabled = waiting > 0 || unready > 0;
+    startBtn.style.background = '';
+    startBtn.style.borderColor = '';
+  } else {
+    const isReady = !!meSlot?.ready;
+    startBtn.textContent = isReady ? 'Отменить готовность' : 'Готов';
+    startBtn.disabled = false;
+    startBtn.style.background = isReady ? '#2f9a58' : '';
+    startBtn.style.borderColor = isReady ? '#2f9a58' : '';
+  }
+
+  if (waiting > 0) {
+    $('net-status').textContent = `Ожидаем подключения игроков: ${waiting}. Код комнаты: ${roomCode}.`;
+  } else if (unready > 0) {
+    $('net-status').textContent = `Все подключились! Ожидаем нажатия «Готов»: ${unready}.`;
+  } else {
+    $('net-status').textContent = netIsHost ? 'Все готовы — можно запускать игру!' : 'Все готовы! Ждём запуска хостом…';
+  }
 }
 
 function pushLobbyConfig() {
@@ -2556,7 +2596,7 @@ $('join-go').onclick = () => {
 };
 $('net-start').onclick = () => {
   if (netMode && netWs && netWs.readyState === 1) {
-    netWs.send(JSON.stringify({ type: 'start' }));
+    netWs.send(JSON.stringify({ type: netIsHost ? 'start' : 'toggle_ready' }));
   }
 };
 $('net-create-back').onclick = () => { closeNet(); showScreen('menu-net'); };
