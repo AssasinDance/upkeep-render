@@ -29,19 +29,19 @@ const RELICS = {
 /* Архетипы ИИ (те же веса, что и в одиночном клиенте) */
 const S = {
   aggro: {
-    cp: 0.5, up: 0.6, split: 2.8, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
+    cp: 0.5, up: 0.8, split: 4.0, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
     fw: 0.8, fd: 1.1, ft: 2.2, fb: 2.0, fth: 0.8, calmDefCap: 1, maxDef: 4,
     defBaseUrg: 5.5, defTreeUrg: 2.0, closeRing: 6.0,
     d: 'агрессор (рвётся к базам и ♣)'
   },
   safe: {
-    cp: 1.6, up: 2.6, split: 4.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
+    cp: 1.6, up: 3.0, split: 6.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
     fw: 2.2, fd: 0.55, ft: 6.5, fb: 6.0, fth: 0.05, calmDefCap: 3, maxDef: 7,
     defBaseUrg: 9.5, defTreeUrg: 4.2, closeRing: 10.5,
     d: 'осторожный (укрепляет ♣, окружение баз и бережёт ресурсы)'
   },
   uni: {
-    cp: 0.8, up: 4.4, split: 5.8, splitMin: 1.5, atk: 0, base: 13, tree: 2,
+    cp: 0.8, up: 5.2, split: 9.2, splitMin: 1.5, atk: 0, base: 13, tree: 2,
     fw: 1.4, fd: 0.75, ft: 4.0, fb: 3.4, fth: 0.15, calmDefCap: 2, maxDef: 5,
     defBaseUrg: 7.8, defTreeUrg: 3.0, closeRing: 8.8,
     d: 'универсал (упор на экономику и развитие баз)'
@@ -125,7 +125,8 @@ class UpkeepRoom {
   cost(i, who) {
     const t = this.g[i];
     if (t.wall) return this.hasRelic(who, 'pick') ? 0 : 99;
-    if (t.o === who && t.base) return t.lvl;
+    if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
+    if (t.o !== 0 && t.o !== who && this.isCellInEnclosed(i, who)) return 1;
     if (t.o !== 0 && t.o !== who && t.def === 0) {
       if ((t.base || t.tree) && this.hasRelic(t.o, 'wall')) return 5;
       if (this.hasRelic(who, 'knife')) return 0;
@@ -135,7 +136,10 @@ class UpkeepRoom {
   canAct(i, who) {
     const t = this.g[i];
     if (t.wall) return this.hasRelic(who, 'pick') && this.nb(i).some(j => this.g[j].o === who);
-    if (t.o === who) return t.base ? (t.lvl < MAXL && this.isBaseSurrounded(i, who)) : true;
+    // Свою базу до V ур. можно улучшать при окружении; на V ур. — свободно укреплять
+    if (t.o === who) return t.base ? (t.lvl < MAXL ? this.isBaseSurrounded(i, who) : true) : true;
+    // Клетка внутри готового замкнутого контура также кликабельна (захват области за 1 Р)
+    if (this.isCellInEnclosed(i, who)) return true;
     return this.nb(i).some(j => this.g[j].o === who);
   }
   apFor(who) {
@@ -299,19 +303,42 @@ class UpkeepRoom {
     return result;
   }
 
-  captureEnclosed(who) {
+  /* Возвращает массив индексов замкнутой компоненты, содержащей клетку idx (или []). */
+  getEnclosedComponentAt(idx, who) {
+    const t = this.g[idx];
+    if (!t || t.wall || t.o === who) return [];
+    const all = this.findEnclosedCells(who, -1);
+    if (!all.includes(idx)) return [];
+    const set = new Set(all);
+    const comp = [], seen = new Set([idx]), q = [idx];
+    while (q.length) {
+      const x = q.pop();
+      comp.push(x);
+      for (const y of this.nb(x)) {
+        if (set.has(y) && !seen.has(y)) { seen.add(y); q.push(y); }
+      }
+    }
+    return comp;
+  }
+
+  isCellInEnclosed(idx, who) {
+    const t = this.g[idx];
+    if (!t || t.wall || t.o === who) return false;
+    return this.findEnclosedCells(who, -1).includes(idx);
+  }
+
+  captureEnclosedComponent(comp, who) {
     const g = this.g;
-    const flipped = this.findEnclosedCells(who, -1);
-    for (const i of flipped) {
+    for (const i of comp) {
       const t = g[i];
       const prevOwner = t.o, prevBaseLvl = t.base ? t.lvl : 0;
       t.o = who; t.def = 0;
       if (prevOwner > 0 && prevOwner !== who) this.penalizeRelation(prevOwner, who, t, prevBaseLvl);
     }
-    if (flipped.length) {
-      this.addLog(who, `${COLN[this.slots[who - 1].color]}: захват замкнутой области (+${flipped.length} кл.)`);
+    if (comp.length) {
+      this.addLog(who, `${COLN[this.slots[who - 1].color]}: захват замкнутой области (+${comp.length} кл.)`);
     }
-    return flipped;
+    return comp;
   }
 
   simulateEnclosure(idx, who) {
@@ -452,11 +479,22 @@ class UpkeepRoom {
   applyAction(i, who) {
     const t = this.g[i];
     if (t.wall && this.hasRelic(who, 'pick')) { t.wall = false; t.o = 0; return { r: 'mine', src: -1 }; }
+    // Клик по клетке внутри готового замкнутого контура захватывает всю область за 1 Р
+    if (t.o !== who && !t.wall) {
+      const comp = this.getEnclosedComponentAt(i, who);
+      if (comp.length) {
+        this.captureEnclosedComponent(comp, who);
+        return { r: 'enclose', src: -1, count: comp.length };
+      }
+    }
     if (t.o === who) {
-      if (t.base) { t.lvl++; return { r: 'up', src: -1 }; }
+      if (t.base) {
+        if (t.lvl < MAXL) { t.lvl++; t.def++; return { r: 'up', src: -1 }; }
+        t.def++; return { r: 'fort', src: -1 };
+      }
       const srcBase = this.findMaxBaseNeighbor(i, who);
       if (srcBase !== -1) {
-        this.g[srcBase].lvl = 1;
+        // Уровень 5 исходной базы НЕ сбрасывается!
         t.base = true; t.lvl = 1; t.def = 0;
         return { r: 'split', src: srcBase };
       }
@@ -465,6 +503,11 @@ class UpkeepRoom {
         return { r: 'alchemy', src: -1 };
       }
       t.def++;
+      // Лесопилка с 10 защиты автоматически превращается в базу I уровня
+      if (t.tree && t.def >= 10) {
+        t.tree = false; t.base = true; t.lvl = 1; t.def = 0;
+        return { r: 'tree2base', src: -1 };
+      }
       return { r: 'fort', src: -1 };
     }
     if (t.o === 0) { t.o = who; return { r: 'take', src: -1 }; }
@@ -483,6 +526,8 @@ class UpkeepRoom {
     if (r === 'up') return `${name}: база ${xy} → ${ROM[t.lvl]}`;
     if (r === 'split') return `${name}: база ${this.coord(src)} разделена → ${xy}`;
     if (r === 'alchemy') return `${name}: колба превратила ♣ ${xy} в базу I`;
+    if (r === 'tree2base') return `${name}: лесопилка ${xy} (10 защиты) стала базой I`;
+    if (r === 'enclose') return `${name}: захвачена область ${xy}`;
     if (r === 'mine') return `${name}: кирка сломала стену ${xy}`;
     if (r === 'fort') return `${name}: укрепление ${xy} (${t.def})`;
     if (r === 'def') return `${name}: защита ${xy} → ${t.def}`;
@@ -558,11 +603,31 @@ class UpkeepRoom {
       if (t.o === who) {
         const adjSyn = nbs.filter(k => this.g[k].base || this.g[k].tree).length;
         const baseThreat = this.g.some((c, ci) => c.o === who && c.base && this.nb(ci).some(k => this.g[k].o !== 0 && this.g[k].o !== who && (!vis || vis.has(k))));
-        if (t.base) { s = Q.up - t.lvl * 0.45 + adjSyn * 0.55 - (baseThreat ? 3.5 : 0) + Math.random() * 0.35; if (s < 0.6) continue; }
-        else if (this.findMaxBaseNeighbor(j, who) !== -1) { s = Q.split + adjSyn * 2.6 - t.def * 0.5 - (baseThreat ? 3.0 : 0) + Math.random() * 0.35; if (s < Q.splitMin) continue; }
-        else if (t.tree && this.hasRelic(who, 'flask')) { s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35; }
-        else {
-          if (t.def >= Q.maxDef) continue;
+        if (t.base) {
+          if (t.lvl < MAXL) { s = Q.up - t.lvl * 0.4 + adjSyn * 0.85 - (baseThreat ? 3.0 : 0) + Math.random() * 0.35; if (s < 0.6) continue; }
+          else {
+            // Укрепление базы V уровня (особенно при соседстве с врагом)
+            const adjEB = nbs.filter(k => this.g[k].o !== 0 && this.g[k].o !== who).length;
+            if (t.def >= Q.maxDef + 2 || (adjEB === 0 && t.def >= Q.calmDefCap + 2)) continue;
+            s = 1.6 + adjEB * Q.fw + adjSyn * 0.7 - t.def * 0.55 + Math.random() * 0.35;
+            if (s < Q.fth) continue;
+          }
+        } else if (this.findMaxBaseNeighbor(j, who) !== -1) {
+          // Деление базы V уровня БЕЗ сброса уровня исходной базы — золотой буст экономики!
+          // Универсал активно плодит кластеры баз ради синергии, пока базы в безопасности.
+          s = Q.split + adjSyn * 3.8 - t.def * 0.4 - (baseThreat ? 4.5 : 0) + Math.random() * 0.35;
+          if (s < Q.splitMin) continue;
+        } else if (t.tree && this.hasRelic(who, 'flask')) {
+          s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
+        } else {
+          // Для лесопилки разрешаем доходить до 10 защиты ради превращения в базу I
+          const cap = t.tree ? 10 : Q.maxDef;
+          if (t.def >= cap) continue;
+          if (t.tree && t.def >= 4) {
+            s = 3.2 + (t.def - 3) * 1.4 + adjSyn * 1.2 + Math.random() * 0.35;
+            if (s > bs) { bs = s; best = j; }
+            continue;
+          }
           const adjE = nbs.filter(k => this.g[k].o !== 0 && this.g[k].o !== who).length;
           const nearBase = nbs.some(k => this.g[k].base && this.g[k].o === who);
           if (adjE === 0 && !((t.tree || nearBase) && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
@@ -579,7 +644,19 @@ class UpkeepRoom {
         const mineN = nbs.filter(k => this.g[k].o === who).length;
         const fogAdj = vis ? nbs.some(k => !vis.has(k) && !this.g[k].wall) : false;
         s = (isEnemy ? 2.2 + Q.atk : 2.1 + freeN * 0.45 + (fogAdj ? 1.1 : 0)) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
-        // Бонус за замыкание контура (учитывая стены и края поля)
+        // Если клетка уже внутри готового контура — забираем всю область за 1 Р!
+        const readyComp = !t.wall ? this.getEnclosedComponentAt(j, who) : [];
+        if (readyComp.length) {
+          let eb = 0;
+          for (const ci of readyComp) {
+            const ct = this.g[ci];
+            if (ct.base) eb += 18; if (ct.relic) eb += 16; if (ct.tree) eb += 8; if (ct.o !== 0) eb += 3;
+          }
+          s = 12 + readyComp.length * 6.5 + eb + Math.random() * 0.35;
+          if (s > bs) { bs = s; best = j; }
+          continue;
+        }
+        // Бонус за шаг, который создаёт новый готовый контур
         if (!isEnemy && !t.wall && mineN >= 1) s += this.simulateEnclosure(j, who);
         // Бонус синергии: дерево ♣ рядом со своей базой даёт сразу +2 Р/ход
         if (t.tree && nearOwnBase) s += 4.2;
@@ -653,8 +730,7 @@ class UpkeepRoom {
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
       }
       this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote);
-      if (r === 'take' && this.captureEnclosed(who).length) this.pruneDisconnected();
-      if (r === 'strip') this.pruneDisconnected();
+      if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
       this.lastIdx = best;
       this.checkWinner();
       this.broadcastState();
@@ -697,8 +773,7 @@ class UpkeepRoom {
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
       }
       this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote);
-      if (r === 'take' && this.captureEnclosed(who).length) this.pruneDisconnected();
-      if (r === 'strip') this.pruneDisconnected();
+      if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
       this.lastIdx = best;
       if (this.checkWinner()) return;
     }
@@ -903,8 +978,7 @@ class UpkeepRoom {
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][you]})`;
       }
       this.addLog(you, this.describe(you, i, r, prevOwner, src) + relNote);
-      if (r === 'take' && this.captureEnclosed(you).length) this.pruneDisconnected();
-      if (r === 'strip') this.pruneDisconnected();
+      if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
       this.lastIdx = i;
       this.checkWinner();
       this.broadcastState();

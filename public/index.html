@@ -287,6 +287,9 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 /* Выделение клеток с реликвиями: заметная золотистая рамка и мягкое свечение */
 @keyframes relicGlow{0%,100%{box-shadow:inset 0 0 0 2px #f2c94c}50%{box-shadow:inset 0 0 0 2px #ffe07d,0 0 8px rgba(242,201,76,.45)}}
 .c.is-relic{box-shadow:inset 0 0 0 2px #f2c94c;animation:relicGlow 2.4s ease-in-out infinite}
+/* Подсветка готового к захвату контура (клик за 1 Р забирает всю область) */
+@keyframes encPulse{0%,100%{box-shadow:inset 0 0 0 2px #36d99a}50%{box-shadow:inset 0 0 0 3px #7cffc8,0 0 8px rgba(54,217,154,.45)}}
+.c.can-enclose{animation:encPulse 1.6s ease-in-out infinite}
 /* Подсветка доступных для атаки/захвата клеток */
 .c.can{box-shadow:inset 0 0 0 2px var(--hint)}
 
@@ -602,19 +605,19 @@ let PC = 1;       // Индекс цвета, выбранного игроко�
                 на важной клетке (♣ или возле базы), даже если врагов рядом нет. */
 const S = {
   aggro: {
-    cp: 0.5, up: 0.6, split: 2.8, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
+    cp: 0.5, up: 0.8, split: 4.0, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
     fw: 0.8, fd: 1.1, ft: 2.2, fb: 2.0, fth: 0.8, calmDefCap: 1, maxDef: 4,
     defBaseUrg: 5.5, defTreeUrg: 2.0, closeRing: 6.0,
     d: 'агрессор (рвётся к базам и ♣)'
   },
   safe: {
-    cp: 1.6, up: 2.6, split: 4.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
+    cp: 1.6, up: 3.0, split: 6.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
     fw: 2.2, fd: 0.55, ft: 6.5, fb: 6.0, fth: 0.05, calmDefCap: 3, maxDef: 7,
     defBaseUrg: 9.5, defTreeUrg: 4.2, closeRing: 10.5,
     d: 'осторожный (укрепляет ♣, окружение баз и бережёт ресурсы)'
   },
   uni: {
-    cp: 0.8, up: 4.4, split: 5.8, splitMin: 1.5, atk: 0, base: 13, tree: 2,
+    cp: 0.8, up: 5.2, split: 9.2, splitMin: 1.5, atk: 0, base: 13, tree: 2,
     fw: 1.4, fd: 0.75, ft: 4.0, fb: 3.4, fth: 0.15, calmDefCap: 2, maxDef: 5,
     defBaseUrg: 7.8, defTreeUrg: 3.0, closeRing: 8.8,
     d: 'универсал (упор на экономику и развитие баз)'
@@ -738,7 +741,8 @@ function canSplitBase(i, who) {
 function cost(i, who) {
   const t = g[i];
   if (t.wall) return hasRelic(who, 'pick') ? 0 : 99;
-  if (t.o === who && t.base) return t.lvl;
+  if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
+  if (t.o !== 0 && t.o !== who && isCellInEnclosed(i, who)) return 1;
   if (t.o !== 0 && t.o !== who && t.def === 0) {
     if ((t.base || t.tree) && hasRelic(t.o, 'wall')) return 5;
     if (hasRelic(who, 'knife')) return 0;
@@ -750,8 +754,8 @@ function cost(i, who) {
 function canAct(i, who) {
   const t = g[i];
   if (t.wall) return hasRelic(who, 'pick') && nb(i).some(j => g[j].o === who);
-  // Свою базу можно улучшать только если она ниже V уровня и полностью окружена
-  if (t.o === who) return t.base ? (t.lvl < MAXL && isBaseSurrounded(i, who)) : true;
+  if (t.o === who) return t.base ? (t.lvl < MAXL ? isBaseSurrounded(i, who) : true) : true;
+  if (isCellInEnclosed(i, who)) return true;
   return nb(i).some(j => g[j].o === who);
 }
 
@@ -1019,6 +1023,8 @@ function describeAction(who, i, r, prevOwner, srcIdx) {
   if (r === 'up') return `${name}: база ${xy} улучшена до ${ROM[t.lvl]}`;
   if (r === 'split') return `${name}: база ${coord(srcIdx)} разделена → новая база I на ${xy}`;
   if (r === 'alchemy') return `${name}: колба превратила ♣ ${xy} в базу I`;
+  if (r === 'tree2base') return `${name}: лесопилка ${xy} (10 защиты) стала базой I`;
+  if (r === 'enclose') return `${name}: захвачена область ${xy}`;
   if (r === 'mine') return `${name}: кирка сломала стену ${xy}`;
   if (r === 'fort') return `${name}: укрепление ${xy} (защита ${t.def})`;
   if (r === 'def') return `${name}: защита ${xy} снижена до ${t.def}`;
@@ -1135,6 +1141,7 @@ function pulseCell(i) {
 /* Обновляет визуальное состояние уже существующих DOM-кнопок без их пересоздания. */
 function render() {
   const vis = getVisibleSet();
+  const encSet = (!over && !busy && !playerOut) ? new Set(findEnclosedCells(1, -1)) : new Set();
   for (let i = 0; i < g.length; i++) {
     const t = g[i], c = cells[i];
     // Если клетка вне области видимости — скрываем её содержимое под туманом войны
@@ -1152,10 +1159,12 @@ function render() {
     const actionable = !over && !busy && !playerOut && canAct(i, 1) && cost(i, 1) <= ap;
     const can = actionable && t.o !== 1;
     const split = !over && !busy && !playerOut && canSplitBase(i, 1) && cost(i, 1) <= ap;
+    const isEnc = encSet.has(i) && ap >= 1;
     const cls = 'c o' + t.o
       + (t.wall ? ' wall' : '')
       + (t.relic ? ' is-relic' : '')
       + (actionable ? ' act' : '')
+      + (isEnc ? ' can-enclose' : '')
       + (can ? ' can' : '')
       + (split ? ' can-split' : '')
       + (t.base ? ' is-base' : '')
@@ -1403,8 +1412,8 @@ function start() {
 
   $('rules').innerHTML =
     '<b>Доход:</b> 1 + (2 + ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
-    '<b>Действия:</b> ЛКМ — захват/ослабление/укрепление (1 Р); база (если окружена) — улучшение до V, рядом с V — новая база I. Зажатие или ПКМ — массовая трата Р.<br>' +
-    `<b>Правила:</b> базы нельзя укреплять; замкнутый контур захватывает все клетки внутри; без связи с базой или ♣ клетки становятся ничейными. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
+`<b>Действия:</b> ЛКМ — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I за 1 Р (V сохраняется); ♣ с 10 защиты → база I. Зажатие/ПКМ — массово.<br>` +
+    `<b>Правила:</b> выделенный контур захватывается кликом (1 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
 
   $('msg').textContent = 'Ваш ход.';
   render();
@@ -1577,19 +1586,42 @@ function findEnclosedCells(who, extraIdx = -1) {
   return result;
 }
 
-function captureEnclosed(who) {
-  const flipped = findEnclosedCells(who, -1);
-  for (const i of flipped) {
+/* Возвращает связную замкнутую область, содержащую idx (или []). */
+function getEnclosedComponentAt(idx, who) {
+  const t = g[idx];
+  if (!t || t.wall || t.o === who) return [];
+  const all = findEnclosedCells(who, -1);
+  if (!all.includes(idx)) return [];
+  const set = new Set(all);
+  const comp = [], seen = new Set([idx]), q = [idx];
+  while (q.length) {
+    const x = q.pop();
+    comp.push(x);
+    for (const y of nb(x)) {
+      if (set.has(y) && !seen.has(y)) { seen.add(y); q.push(y); }
+    }
+  }
+  return comp;
+}
+
+function isCellInEnclosed(idx, who) {
+  const t = g[idx];
+  if (!t || t.wall || t.o === who || t.fog) return false;
+  return findEnclosedCells(who, -1).includes(idx);
+}
+
+function captureEnclosedComponent(comp, who) {
+  for (const i of comp) {
     const t = g[i];
     const prevOwner = t.o, prevBaseLvl = t.base ? t.lvl : 0;
     t.o = who; t.def = 0;
     if (prevOwner > 0 && prevOwner !== who) penalizeRelation(prevOwner, who, t, prevBaseLvl);
   }
-  if (flipped.length) {
+  if (comp.length) {
     const whoTxt = who === 1 ? 'Вы' : NAMES[who];
-    addLog(who, `${whoTxt}: захват замкнутой области (+${flipped.length} кл.)`);
+    addLog(who, `${whoTxt}: захват замкнутой области (+${comp.length} кл.)`);
   }
-  return flipped;
+  return comp;
 }
 
 function simulateEnclosure(idx, who) {
@@ -1610,27 +1642,37 @@ function simulateEnclosure(idx, who) {
    Возвращает { r: код_результата, src: индекс_исходной_базы_при_делении }. */
 function apply(i, who) {
   const t = g[i];
-  // Кирка: бесплатно ломает стену и освобождает клетку (+1 Р начисляется в act/aiTurn)
   if (t.wall && hasRelic(who, 'pick')) {
     t.wall = false;
     t.o = 0;
     return { r: 'mine', src: -1 };
   }
+  // Клик по выделенному замкнутому контуру захватывает всю область за 1 Р
+  if (t.o !== who && !t.wall) {
+    const comp = getEnclosedComponentAt(i, who);
+    if (comp.length) {
+      captureEnclosedComponent(comp, who);
+      return { r: 'enclose', src: -1, count: comp.length };
+    }
+  }
   if (t.o === who) {
     if (t.base) {
-      t.lvl++;
-      return { r: 'up', src: -1 };
+      if (t.lvl < MAXL) {
+        t.lvl++;
+        t.def++; // Защита растёт вместе с уровнем базы
+        return { r: 'up', src: -1 };
+      }
+      t.def++; // На V уровне база укрепляется как обычная клетка
+      return { r: 'fort', src: -1 };
     }
-    // Если рядом есть своя база V уровня — делим её вместо укрепления
     const srcBase = findMaxBaseNeighbor(i, who);
     if (srcBase !== -1) {
-      g[srcBase].lvl = 1; // Исходная база сбрасывается до I уровня
-      t.base = true;      // Целевая клетка становится новой базой I уровня
+      // Уровень 5 исходной базы НЕ сбрасывается!
+      t.base = true;
       t.lvl = 1;
-      t.def = 0;          // Уровень защиты клетки при постройке базы не сохраняется
+      t.def = 0;
       return { r: 'split', src: srcBase };
     }
-    // Колба: укрепление дерева ♣ превращает его в новую базу I уровня
     if (t.tree && hasRelic(who, 'flask')) {
       t.tree = false;
       t.base = true;
@@ -1638,8 +1680,15 @@ function apply(i, who) {
       t.def = 0;
       return { r: 'alchemy', src: -1 };
     }
-    // Обычное укрепление своей клетки (базы укреплять нельзя)
     t.def++;
+    // Лесопилка с 10 защиты превращается в базу I уровня
+    if (t.tree && t.def >= 10) {
+      t.tree = false;
+      t.base = true;
+      t.lvl = 1;
+      t.def = 0;
+      return { r: 'tree2base', src: -1 };
+    }
     return { r: 'fort', src: -1 };
   }
   if (t.o === 0) {
@@ -1822,11 +1871,11 @@ function act(i) {
   }
   addLog(1, describeAction(1, i, r, prevOwner, src) + relNote);
   // После снятия цвета проверяем, не отрезаны ли клетки от базы или ♣
-  const enclosed = r === 'take' ? captureEnclosed(1) : [];
-  const dropped = (r === 'strip' || enclosed.length) ? pruneDisconnected() : [];
+  const dropped = (r === 'strip' || r === 'enclose') ? pruneDisconnected() : [];
   logDropped(dropped);
   pulseCell(i);
-  if (enclosed.length) { playSfx('alchemy'); shakeGrid(); spawnPop(i, `+${enclosed.length} контур!`, '#ffe07d'); }
+  if (r === 'enclose') { playSfx('alchemy'); shakeGrid(); spawnPop(i, 'Контур!', '#7cffc8'); }
+  else if (r === 'tree2base') { playSfx('alchemy'); spawnPop(i, 'База I!', '#ffe07d'); }
   // Звуковой и визуальный отклик на действие игрока
   if (r === 'take' && t.relic) { playSfx('relic'); spawnPop(i, RELICS[t.relic].name + '!', '#ffe07d'); }
   else if (r === 'mine') { playSfx('mine'); spawnPop(i, 'Сломано!', '#ffe07d'); shakeGrid(); }
@@ -2077,23 +2126,31 @@ function chooseAiMove(who, left, plan, vis) {
     let s;
 
     if (t.o === who) {
-      // 1) Улучшение своей окружённой базы (учитываем синергию и прямые угрозы)
+      // 1) Улучшение или укрепление своей базы (на V ур. — укрепляется как обычная клетка)
       if (t.base) {
         const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
-        s = Q.up - t.lvl * 0.45 + adjSyn * 0.6 - (anyBaseThreatened ? 3.5 : 0) + Math.random() * 0.35;
-        if (s > bs && s >= 0.6) { bs = s; best = j; }
+        if (t.lvl < MAXL) {
+          s = Q.up - t.lvl * 0.4 + adjSyn * 0.85 - (anyBaseThreatened ? 3.0 : 0) + Math.random() * 0.35;
+          if (s > bs && s >= 0.6) { bs = s; best = j; }
+        } else {
+          const adjEB = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
+          if (t.def < Q.maxDef + 2 && !(adjEB === 0 && t.def >= Q.calmDefCap + 2)) {
+            s = 1.6 + adjEB * Q.fw + adjSyn * 0.7 - t.def * 0.55 + Math.random() * 0.35;
+            if (s > bs && s >= Q.fth) { bs = s; best = j; }
+          }
+        }
         continue;
       }
 
-      // 2) Деление соседней окружённой базы V уровня (поощряем синергию с базами и ♣)
+      // 2) Постройка новой базы I ур. рядом с базой V ур. (5-й уровень НЕ сбрасывается!)
       if (findMaxBaseNeighbor(j, who) !== -1) {
         const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
-        s = Q.split + adjSyn * 2.6 - Math.max(0, myBases - 1) * 0.2 - t.def * 0.5 - (anyBaseThreatened ? 3.0 : 0) + Math.random() * 0.35;
+        s = Q.split + adjSyn * 3.8 - t.def * 0.4 - (anyBaseThreatened ? 4.5 : 0) + Math.random() * 0.35;
         if (s > bs && s >= Q.splitMin) { bs = s; best = j; }
         continue;
       }
 
-      // 2б) Колба: превращение ♣ в базу I уровня (особенно рядом с другими базами/♣)
+      // 2б) Колба: превращение ♣ в базу I уровня
       if (t.tree && hasRelic(who, 'flask')) {
         const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
         s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
@@ -2101,8 +2158,15 @@ function chooseAiMove(who, left, plan, vis) {
         continue;
       }
 
-      // 3) Укрепление своей обычной клетки (с потолком maxDef и защитой узких проходов)
-      if (t.def >= Q.maxDef) continue;
+      // 3) Укрепление своей клетки (лесопилку можно довести до 10 защиты → База I)
+      const cap = t.tree ? 10 : Q.maxDef;
+      if (t.def >= cap) continue;
+      if (t.tree && t.def >= 4) {
+        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
+        s = 3.2 + (t.def - 3) * 1.4 + adjSyn * 1.2 + Math.random() * 0.35;
+        if (s > bs) { bs = s; best = j; }
+        continue;
+      }
       const nearBase = nbs.some(k => g[k].base && g[k].o === who);
       const ownBridgeRisk = adjE > 0 ? countDisconnectedIfRemoved(j, who) : 0;
       const chokeVal = (!t.tree && !nearBase) ? chokepointValue(j, who) : 0;
@@ -2124,6 +2188,18 @@ function chooseAiMove(who, left, plan, vis) {
       if (s < Q.fth) continue;
     } else {
       // 4) Захват пустой или атака/ослабление вражеской клетки
+      // Если клетка уже внутри готового контура — захватываем всю область за 1 Р!
+      const readyComp = !t.wall ? getEnclosedComponentAt(j, who) : [];
+      if (readyComp.length) {
+        let eb = 0;
+        for (const ci of readyComp) {
+          const ct = g[ci];
+          if (ct.base) eb += 18; if (ct.relic) eb += 16; if (ct.tree) eb += 8; if (ct.o !== 0) eb += 3;
+        }
+        s = 12 + readyComp.length * 6.5 + eb + Math.random() * 0.35;
+        if (s > bs) { bs = s; best = j; }
+        continue;
+      }
       const isEnemy = t.o !== 0;
       const anger = isEnemy ? Math.max(0, -rel[who][t.o]) : 0;
       const effCp = isEnemy ? Math.max(0.22, Q.cp - anger * 0.08) : Q.cp;
@@ -2204,8 +2280,7 @@ function aiTurn(who, done) {
         relNote = ` (отн. ${prevOwner === 1 ? 'к вам' : NAMES[prevOwner].toLowerCase()}: -${delta} → ${rel[prevOwner][who]})`;
       }
       addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
-      if (r === 'take' && captureEnclosed(who).length) logDropped(pruneDisconnected());
-      if (r === 'strip') logDropped(pruneDisconnected());
+      if (r === 'strip' || r === 'enclose') logDropped(pruneDisconnected());
       // Обновляем видимость после захвата/апгрейда (туман войны открывается по ходу)
       if (r === 'take' || r === 'up' || r === 'split') {
         vis = getVisibleSet(who);
@@ -2234,8 +2309,7 @@ function aiTurn(who, done) {
       relNote = ` (отн. ${prevOwner === 1 ? 'к вам' : NAMES[prevOwner].toLowerCase()}: -${delta} → ${rel[prevOwner][who]})`;
     }
     addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
-    if (r === 'take' && captureEnclosed(who).length) logDropped(pruneDisconnected());
-    if (r === 'strip') logDropped(pruneDisconnected());
+    if (r === 'strip' || r === 'enclose') logDropped(pruneDisconnected());
     if (r === 'take' || r === 'up' || r === 'split') {
       vis = getVisibleSet(who);
       if (best === plan.target) plan = makeAiPlan(who, left, vis);
@@ -2726,6 +2800,9 @@ function applyServerState(st) {
 }
 
 function renderNetBoard(st) {
+  const encSet = (!over && st.activeOwner === st.you && !playerOut && ap >= 1)
+    ? new Set(findEnclosedCells(st.you, -1))
+    : new Set();
   for (let i = 0; i < g.length; i++) {
     const t = g[i], c = cells[i];
     if (t.fog) {
@@ -2737,7 +2814,7 @@ function renderNetBoard(st) {
     }
     const actionable = !over && st.activeOwner === st.you && !playerOut && canAct(i, st.you) && cost(i, st.you) <= ap;
     const cls = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '')
-      + (actionable ? ' act' : '') + (actionable && t.o !== st.you ? ' can' : '')
+      + (actionable ? ' act' : '') + (encSet.has(i) ? ' can-enclose' : '') + (actionable && t.o !== st.you ? ' can' : '')
       + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (i === lastIdx ? ' last' : '');
     c.b.className = cls;
     c.m.textContent = t.base ? (t.o === st.you ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
