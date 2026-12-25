@@ -699,6 +699,9 @@ function nb(i) {
 function cheb(a, b) {
   return Math.max(Math.abs((a / N | 0) - (b / N | 0)), Math.abs(a % N - b % N));
 }
+function manh(a, b) {
+  return Math.abs((a / N | 0) - (b / N | 0)) + Math.abs(a % N - b % N);
+}
 
 /* Переводит индекс клетки в шахматную координату (например, 0 -> "A1", 9 -> "B2"). */
 function coord(i) {
@@ -1269,17 +1272,20 @@ function start() {
   g = Array.from({ length: N * N }, () => ({ o: 0, base: false, def: 0 }));
 
   // Расстановка стартовых баз на достаточном расстоянии друг от друга
-  let pos, minD = Math.max(2, Math.min(5, Math.floor(N / 2)));
+  // Гарантируем, что на старте ни одна база не окажется в досягаемости 1-го хода
+  let pos, minD = Math.max(5, Math.round(N * 0.72));
+  const floorD = N >= 7 ? 5 : 3;
   for (let att = 0; ; att++) {
     pos = [];
     let tries = 0;
-    while (pos.length < PL && tries < 300) {
+    while (pos.length < PL && tries < 350) {
       tries++;
       const a = Math.random() * N * N | 0;
-      if (pos.every(b => cheb(a, b) >= minD)) pos.push(a);
+      if (pos.every(b => manh(a, b) >= minD)) pos.push(a);
     }
     if (pos.length === PL) break;
-    if (att % 60 === 59 && minD > 1) minD--;
+    if (att % 80 === 79 && minD > floorD) minD--;
+    else if (att > 700 && minD > 2) minD--;
   }
   pos.forEach((p, k) => {
     g[p] = { o: k + 1, base: true, home: k + 1, def: 0, lvl: 1 };
@@ -1525,32 +1531,59 @@ function logDropped(dropped) {
   }
 }
 
-/* Замкнутый контур (как в Го): все клетки (включая вражеские, кроме стен),
-   не имеющие выхода к краю поля в обход клеток владельца who, переходят к who. */
+/* Ищет клетки, замкнутые контуром who с учётом стен и краёв сетки:
+   - стены и клетки who образуют границы контура;
+   - 0 или 1 край сетки → захватывается всегда (если касается who);
+   - 2 СОСЕДНИХ края (угол) → захватывается, только если внутри НЕТ врагов;
+   - 2 противоположных или 3–4 края → область открыта. */
+function findEnclosedCells(who, extraIdx = -1) {
+  const isBorder = i => g[i].wall || g[i].o === who || i === extraIdx;
+  const visited = new Uint8Array(g.length);
+  const result = [];
+  for (let start = 0; start < g.length; start++) {
+    if (visited[start] || isBorder(start)) continue;
+    const comp = [], q = [start];
+    visited[start] = 1;
+    let top = false, bottom = false, left = false, right = false;
+    let hasEnemy = false, touchesWho = false;
+    let head = 0;
+    while (head < q.length) {
+      const x = q[head++];
+      comp.push(x);
+      const r = x / N | 0, c = x % N;
+      if (r === 0) top = true;
+      if (r === N - 1) bottom = true;
+      if (c === 0) left = true;
+      if (c === N - 1) right = true;
+      if (g[x].o !== 0 && g[x].o !== who) hasEnemy = true;
+      for (const y of nb(x)) {
+        if (g[y].o === who || y === extraIdx) { touchesWho = true; continue; }
+        if (!g[y].wall && !visited[y]) { visited[y] = 1; q.push(y); }
+      }
+    }
+    if (!touchesWho) continue;
+    const edgeCount = (top ? 1 : 0) + (bottom ? 1 : 0) + (left ? 1 : 0) + (right ? 1 : 0);
+    let captured = false;
+    if (edgeCount <= 1) {
+      captured = true;
+    } else if (edgeCount === 2) {
+      const opposite = (top && bottom) || (left && right);
+      if (!opposite && !hasEnemy) captured = true;
+    }
+    if (captured) {
+      for (const idx of comp) result.push(idx);
+    }
+  }
+  return result;
+}
+
 function captureEnclosed(who) {
-  const outside = new Set();
-  const q = [];
-  for (let i = 0; i < g.length; i++) {
-    const r = i / N | 0, c = i % N;
-    if ((r === 0 || r === N - 1 || c === 0 || c === N - 1) && g[i].o !== who) {
-      outside.add(i); q.push(i);
-    }
-  }
-  let head = 0;
-  while (head < q.length) {
-    const x = q[head++];
-    for (const y of nb(x)) {
-      if (g[y].o !== who && !outside.has(y)) { outside.add(y); q.push(y); }
-    }
-  }
-  const flipped = [];
-  for (let i = 0; i < g.length; i++) {
+  const flipped = findEnclosedCells(who, -1);
+  for (const i of flipped) {
     const t = g[i];
-    if (t.wall || t.o === who || outside.has(i)) continue;
     const prevOwner = t.o, prevBaseLvl = t.base ? t.lvl : 0;
     t.o = who; t.def = 0;
     if (prevOwner > 0 && prevOwner !== who) penalizeRelation(prevOwner, who, t, prevBaseLvl);
-    flipped.push(i);
   }
   if (flipped.length) {
     const whoTxt = who === 1 ? 'Вы' : NAMES[who];
@@ -1559,34 +1592,18 @@ function captureEnclosed(who) {
   return flipped;
 }
 
-/* Предпросмотр для ИИ: сколько очков даст замыкание контура при захвате idx. */
 function simulateEnclosure(idx, who) {
-  const outside = new Set();
-  const q = [];
-  for (let i = 0; i < g.length; i++) {
-    const r = i / N | 0, c = i % N;
-    if ((r === 0 || r === N - 1 || c === 0 || c === N - 1) && i !== idx && g[i].o !== who) {
-      outside.add(i); q.push(i);
-    }
-  }
-  let head = 0;
-  while (head < q.length) {
-    const x = q[head++];
-    for (const y of nb(x)) {
-      if (y !== idx && g[y].o !== who && !outside.has(y)) { outside.add(y); q.push(y); }
-    }
-  }
-  let count = 0, bonus = 0;
-  for (let i = 0; i < g.length; i++) {
+  const flipped = findEnclosedCells(who, idx);
+  if (!flipped.length) return 0;
+  let bonus = 0;
+  for (const i of flipped) {
     const t = g[i];
-    if (i === idx || t.wall || t.o === who || outside.has(i)) continue;
-    count++;
     if (t.base) bonus += 16;
     if (t.relic) bonus += 14;
     if (t.tree) bonus += 6;
     if (t.o !== 0) bonus += 2;
   }
-  return count > 0 ? count * 5 + bonus : 0;
+  return flipped.length * 5 + bonus;
 }
 
 /* Применяет одно игровое действие игрока who к клетке i.
@@ -2060,17 +2077,27 @@ function chooseAiMove(who, left, plan, vis) {
     let s;
 
     if (t.o === who) {
-      // 1) Улучшение своей окружённой базы (притормаживаем, если база под атакой)
+      // 1) Улучшение своей окружённой базы (учитываем синергию и прямые угрозы)
       if (t.base) {
-        s = Q.up - t.lvl * 0.45 - (anyBaseThreatened ? 1.8 : 0) + Math.random() * 0.35;
+        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
+        s = Q.up - t.lvl * 0.45 + adjSyn * 0.6 - (anyBaseThreatened ? 3.5 : 0) + Math.random() * 0.35;
         if (s > bs && s >= 0.6) { bs = s; best = j; }
         continue;
       }
 
-      // 2) Деление соседней окружённой базы V уровня на новую базу I уровня
+      // 2) Деление соседней окружённой базы V уровня (поощряем синергию с базами и ♣)
       if (findMaxBaseNeighbor(j, who) !== -1) {
-        s = Q.split - Math.max(0, myBases - 1) * 0.28 - t.def * 0.55 - (t.tree ? 0.8 : 0) + Math.random() * 0.35;
+        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
+        s = Q.split + adjSyn * 2.6 - Math.max(0, myBases - 1) * 0.2 - t.def * 0.5 - (anyBaseThreatened ? 3.0 : 0) + Math.random() * 0.35;
         if (s > bs && s >= Q.splitMin) { bs = s; best = j; }
+        continue;
+      }
+
+      // 2б) Колба: превращение ♣ в базу I уровня (особенно рядом с другими базами/♣)
+      if (t.tree && hasRelic(who, 'flask')) {
+        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
+        s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
+        if (s > bs) { bs = s; best = j; }
         continue;
       }
 
@@ -2106,7 +2133,7 @@ function chooseAiMove(who, left, plan, vis) {
       const nearOwnTree = nbs.some(k => g[k].o === who && g[k].tree);
 
       const fogAdj = vis ? nbs.some(k => !vis.has(k) && !g[k].wall) : false;
-      const encloseScore = (!isEnemy && !t.wall && mine >= 2) ? simulateEnclosure(j, who) : 0;
+      const encloseScore = (!isEnemy && !t.wall && mine >= 1) ? simulateEnclosure(j, who) : 0;
       const baseScore = (isEnemy ? 2.2 + Q.atk : 2.1) + free * 0.65 + (fogAdj ? 1.15 : 0) + mine * 0.2 + encloseScore - (isEnemy ? 1 + effDef : 1) * effCp;
       const lookScore = lookaheadBonus(j, who, Q, vis);
       // Бонус следования плану хода (Фаза 1): ведёт бота цепочкой шагов к цели
@@ -2117,8 +2144,11 @@ function chooseAiMove(who, left, plan, vis) {
 
       let threatScore = 0;
       if (isEnemy && nearOwnBase) {
-        const maxBaseLvl = Math.max(...nbs.filter(k => g[k].o === who && g[k].base).map(k => g[k].lvl));
-        threatScore = Q.defBaseUrg + (maxBaseLvl - 1) * 1.1;
+        // Прогноз следующего хода врага: потеря базы стоит гораздо дороже обычной лесопилки
+        const threatBases = nbs.filter(k => g[k].o === who && g[k].base);
+        const maxLoss = Math.max(...threatBases.map(k => 16 + g[k].lvl * 3 + nb(k).filter(x => g[x].base || g[x].tree).length * 2));
+        const stratW = Q.atk > 1 ? 0.95 : Q.atk < 0 ? 1.3 : 1.1;
+        threatScore = Q.defBaseUrg + maxLoss * stratW * (canBreakNow ? 1.0 : 0.45);
       } else if (isEnemy && nearOwnTree) {
         threatScore = Q.defTreeUrg;
       } else if (!isEnemy && nearOwnBase) {
@@ -2126,9 +2156,12 @@ function chooseAiMove(who, left, plan, vis) {
       }
 
       let valueScore = 0;
-      if (t.base) valueScore += Q.base + (!isEnemy ? 12 : (canBreakNow ? 10 : 0));
+      if (t.base) {
+        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
+        valueScore += Q.base + adjSyn * 2.2 + (!isEnemy ? 12 : (canBreakNow ? 10 : 0));
+      }
       if (t.relic) valueScore += 10 + (!isEnemy ? 5 : 2);
-      if (t.tree) valueScore += Q.tree + (canBreakNow ? 5.5 : 0);
+      if (t.tree) valueScore += Q.tree + (nearOwnBase ? 4.2 : 0) + (canBreakNow ? 5.5 : 0);
       if (t.wall) valueScore += 4.2; // Кирка: ломать стену бесплатно и получить +1 Р
 
       let cutScore = 0;

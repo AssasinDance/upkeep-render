@@ -101,6 +101,10 @@ class UpkeepRoom {
     const N = this.N;
     return Math.max(Math.abs((a / N | 0) - (b / N | 0)), Math.abs(a % N - b % N));
   }
+  manh(a, b) {
+    const N = this.N;
+    return Math.abs((a / N | 0) - (b / N | 0)) + Math.abs(a % N - b % N);
+  }
   coord(i) { return String.fromCharCode(65 + (i % this.N)) + ((i / this.N | 0) + 1); }
   cnt(o) { return this.g.filter(t => t.o === o).length; }
   passableCount() { return this.g.filter(t => !t.wall).length; }
@@ -247,33 +251,62 @@ class UpkeepRoom {
     return dropped;
   }
 
-  /* Замкнутый контур (как в Го): все клетки (включая вражеские, кроме стен),
-     не имеющие выхода к краю поля в обход клеток владельца who, переходят к who. */
-  captureEnclosed(who) {
+  /* Ищет все клетки, замкнутые контуром игрока who с учётом стен и краёв сетки:
+     - стены и клетки who образуют границы контура;
+     - компонента, касающаяся 0 или 1 края сетки, захватывается целиком;
+     - компонента у 2 СОСЕДНИХ краёв (угол) захватывается, только если внутри НЕТ врагов;
+     - компоненты у 2 противоположных или 3–4 краёв считаются открытыми.
+     extraIdx >= 0 используется ИИ для предпросмотра захвата. */
+  findEnclosedCells(who, extraIdx = -1) {
     const N = this.N, g = this.g;
-    const outside = new Set();
-    const q = [];
-    for (let i = 0; i < g.length; i++) {
-      const r = i / N | 0, c = i % N;
-      if ((r === 0 || r === N - 1 || c === 0 || c === N - 1) && g[i].o !== who) {
-        outside.add(i); q.push(i);
+    const isBorder = i => g[i].wall || g[i].o === who || i === extraIdx;
+    const visited = new Uint8Array(g.length);
+    const result = [];
+    for (let start = 0; start < g.length; start++) {
+      if (visited[start] || isBorder(start)) continue;
+      const comp = [], q = [start];
+      visited[start] = 1;
+      let top = false, bottom = false, left = false, right = false;
+      let hasEnemy = false, touchesWho = false;
+      let head = 0;
+      while (head < q.length) {
+        const x = q[head++];
+        comp.push(x);
+        const r = x / N | 0, c = x % N;
+        if (r === 0) top = true;
+        if (r === N - 1) bottom = true;
+        if (c === 0) left = true;
+        if (c === N - 1) right = true;
+        if (g[x].o !== 0 && g[x].o !== who) hasEnemy = true;
+        for (const y of this.nb(x)) {
+          if (g[y].o === who || y === extraIdx) { touchesWho = true; continue; }
+          if (!g[y].wall && !visited[y]) { visited[y] = 1; q.push(y); }
+        }
+      }
+      if (!touchesWho) continue;
+      const edgeCount = (top ? 1 : 0) + (bottom ? 1 : 0) + (left ? 1 : 0) + (right ? 1 : 0);
+      let captured = false;
+      if (edgeCount <= 1) {
+        captured = true;
+      } else if (edgeCount === 2) {
+        const opposite = (top && bottom) || (left && right);
+        if (!opposite && !hasEnemy) captured = true;
+      }
+      if (captured) {
+        for (const idx of comp) result.push(idx);
       }
     }
-    let head = 0;
-    while (head < q.length) {
-      const x = q[head++];
-      for (const y of this.nb(x)) {
-        if (g[y].o !== who && !outside.has(y)) { outside.add(y); q.push(y); }
-      }
-    }
-    const flipped = [];
-    for (let i = 0; i < g.length; i++) {
+    return result;
+  }
+
+  captureEnclosed(who) {
+    const g = this.g;
+    const flipped = this.findEnclosedCells(who, -1);
+    for (const i of flipped) {
       const t = g[i];
-      if (t.wall || t.o === who || outside.has(i)) continue;
       const prevOwner = t.o, prevBaseLvl = t.base ? t.lvl : 0;
       t.o = who; t.def = 0;
       if (prevOwner > 0 && prevOwner !== who) this.penalizeRelation(prevOwner, who, t, prevBaseLvl);
-      flipped.push(i);
     }
     if (flipped.length) {
       this.addLog(who, `${COLN[this.slots[who - 1].color]}: захват замкнутой области (+${flipped.length} кл.)`);
@@ -281,35 +314,18 @@ class UpkeepRoom {
     return flipped;
   }
 
-  /* Предпросмотр для ИИ: сколько клеток замкнёт бот who, если займёт клетку idx. */
   simulateEnclosure(idx, who) {
-    const N = this.N, g = this.g;
-    const outside = new Set();
-    const q = [];
-    for (let i = 0; i < g.length; i++) {
-      const r = i / N | 0, c = i % N;
-      if ((r === 0 || r === N - 1 || c === 0 || c === N - 1) && i !== idx && g[i].o !== who) {
-        outside.add(i); q.push(i);
-      }
-    }
-    let head = 0;
-    while (head < q.length) {
-      const x = q[head++];
-      for (const y of this.nb(x)) {
-        if (y !== idx && g[y].o !== who && !outside.has(y)) { outside.add(y); q.push(y); }
-      }
-    }
-    let count = 0, bonus = 0;
-    for (let i = 0; i < g.length; i++) {
-      const t = g[i];
-      if (i === idx || t.wall || t.o === who || outside.has(i)) continue;
-      count++;
+    const flipped = this.findEnclosedCells(who, idx);
+    if (!flipped.length) return 0;
+    let bonus = 0;
+    for (const i of flipped) {
+      const t = this.g[i];
       if (t.base) bonus += 16;
       if (t.relic) bonus += 14;
       if (t.tree) bonus += 6;
       if (t.o !== 0) bonus += 2;
     }
-    return count > 0 ? count * 5 + bonus : 0;
+    return flipped.length * 5 + bonus;
   }
 
   /* --- Генерация карты и старт партии --- */
@@ -326,17 +342,21 @@ class UpkeepRoom {
     });
 
     this.g = Array.from({ length: N * N }, () => ({ o: 0, base: false, def: 0 }));
-    let pos, minD = Math.max(2, Math.min(5, Math.floor(N / 2)));
+    // Гарантируем, что на старте ни одна база не окажется в досягаемости 1-го хода
+    // (на старте 4 Р позволяют пройти до 4 шагов по Манхэттену, поэтому на полях 7+ держим minD ≥ 5).
+    let pos, minD = Math.max(5, Math.round(N * 0.72));
+    const floorD = N >= 7 ? 5 : 3;
     for (let att = 0; ; att++) {
       pos = [];
       let tries = 0;
-      while (pos.length < PL && tries < 300) {
+      while (pos.length < PL && tries < 350) {
         tries++;
         const a = Math.random() * N * N | 0;
-        if (pos.every(b => this.cheb(a, b) >= minD)) pos.push(a);
+        if (pos.every(b => this.manh(a, b) >= minD)) pos.push(a);
       }
       if (pos.length === PL) break;
-      if (att % 60 === 59 && minD > 1) minD--;
+      if (att % 80 === 79 && minD > floorD) minD--;
+      else if (att > 700 && minD > 2) minD--;
     }
     pos.forEach((p, k) => { this.g[p] = { o: k + 1, base: true, home: k + 1, def: 0, lvl: 1 }; });
 
@@ -536,8 +556,11 @@ class UpkeepRoom {
       const t = this.g[j], nbs = this.nb(j);
       let s;
       if (t.o === who) {
-        if (t.base) { s = Q.up - t.lvl * 0.45 + Math.random() * 0.35; if (s < 0.6) continue; }
-        else if (this.findMaxBaseNeighbor(j, who) !== -1) { s = Q.split - t.def * 0.5 + Math.random() * 0.35; if (s < Q.splitMin) continue; }
+        const adjSyn = nbs.filter(k => this.g[k].base || this.g[k].tree).length;
+        const baseThreat = this.g.some((c, ci) => c.o === who && c.base && this.nb(ci).some(k => this.g[k].o !== 0 && this.g[k].o !== who && (!vis || vis.has(k))));
+        if (t.base) { s = Q.up - t.lvl * 0.45 + adjSyn * 0.55 - (baseThreat ? 3.5 : 0) + Math.random() * 0.35; if (s < 0.6) continue; }
+        else if (this.findMaxBaseNeighbor(j, who) !== -1) { s = Q.split + adjSyn * 2.6 - t.def * 0.5 - (baseThreat ? 3.0 : 0) + Math.random() * 0.35; if (s < Q.splitMin) continue; }
+        else if (t.tree && this.hasRelic(who, 'flask')) { s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35; }
         else {
           if (t.def >= Q.maxDef) continue;
           const adjE = nbs.filter(k => this.g[k].o !== 0 && this.g[k].o !== who).length;
@@ -556,12 +579,25 @@ class UpkeepRoom {
         const mineN = nbs.filter(k => this.g[k].o === who).length;
         const fogAdj = vis ? nbs.some(k => !vis.has(k) && !this.g[k].wall) : false;
         s = (isEnemy ? 2.2 + Q.atk : 2.1 + freeN * 0.45 + (fogAdj ? 1.1 : 0)) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
-        // Бонус за замыкание линии (захват области внутри контура)
-        if (!isEnemy && !t.wall && mineN >= 2) s += this.simulateEnclosure(j, who);
+        // Бонус за замыкание контура (учитывая стены и края поля)
+        if (!isEnemy && !t.wall && mineN >= 1) s += this.simulateEnclosure(j, who);
+        // Бонус синергии: дерево ♣ рядом со своей базой даёт сразу +2 Р/ход
+        if (t.tree && nearOwnBase) s += 4.2;
+        if (t.base) {
+          const adjSyn = nbs.filter(k => this.g[k].base || this.g[k].tree).length;
+          s += adjSyn * 2.2;
+        }
         if (anger > 0) s += Math.min(24, anger * 0.9);
         else if (isEnemy && this.rel[who][t.o] > 0) s -= this.rel[who][t.o] * 0.14;
         if (!isEnemy && nearOwnBase) s += Q.closeRing;
-        if (isEnemy && nearOwnBase) s += Q.defBaseUrg;
+        // Прогноз следующего хода соперника: если вражеская клетка стоит вплотную к нашей базе,
+        // враг сможет забрать её в свой ход — резко повышаем приоритет её нейтрализации!
+        if (isEnemy && nearOwnBase) {
+          const threatBases = nbs.filter(k => this.g[k].o === who && this.g[k].base);
+          const maxThreat = Math.max(...threatBases.map(k => 16 + this.g[k].lvl * 3 + this.nb(k).filter(x => this.g[x].base || this.g[x].tree).length * 2));
+          const stratW = Q.atk > 1 ? 0.95 : Q.atk < 0 ? 1.3 : 1.1;
+          s += Q.defBaseUrg + maxThreat * stratW * (canBreakNow ? 1.0 : 0.45);
+        }
         if (t.base) s += Q.base + (!isEnemy ? 12 : canBreakNow ? 10 : 0);
         if (t.relic) s += 12 + (!isEnemy ? 5 : 2);
         if (t.tree) s += Q.tree + (canBreakNow ? 5.5 : 0);
