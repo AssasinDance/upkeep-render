@@ -287,7 +287,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 /* Выделение клеток с реликвиями: заметная золотистая рамка и мягкое свечение */
 @keyframes relicGlow{0%,100%{box-shadow:inset 0 0 0 2px #f2c94c}50%{box-shadow:inset 0 0 0 2px #ffe07d,0 0 8px rgba(242,201,76,.45)}}
 .c.is-relic{box-shadow:inset 0 0 0 2px #f2c94c;animation:relicGlow 2.4s ease-in-out infinite}
-/* Подсветка готового к захвату контура (клик за 1 Р забирает всю область) */
+/* Подсветка готового к захвату контура (клик бесплатно забирает всю область) */
 @keyframes encPulse{0%,100%{box-shadow:inset 0 0 0 2px #36d99a}50%{box-shadow:inset 0 0 0 3px #7cffc8,0 0 8px rgba(54,217,154,.45)}}
 .c.can-enclose{animation:encPulse 1.6s ease-in-out infinite}
 /* Подсветка доступных для атаки/захвата клеток */
@@ -742,7 +742,7 @@ function cost(i, who) {
   const t = g[i];
   if (t.wall) return hasRelic(who, 'pick') ? 0 : 99;
   if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
-  if (t.o !== 0 && t.o !== who && isCellInEnclosed(i, who)) return 1;
+  if (t.o !== who && !t.wall && isCellInEnclosed(i, who)) return 0;
   if (t.o !== 0 && t.o !== who && t.def === 0) {
     if ((t.base || t.tree) && hasRelic(t.o, 'wall')) return 5;
     if (hasRelic(who, 'knife')) return 0;
@@ -1159,7 +1159,7 @@ function render() {
     const actionable = !over && !busy && !playerOut && canAct(i, 1) && cost(i, 1) <= ap;
     const can = actionable && t.o !== 1;
     const split = !over && !busy && !playerOut && canSplitBase(i, 1) && cost(i, 1) <= ap;
-    const isEnc = encSet.has(i) && ap >= 1;
+    const isEnc = encSet.has(i);
     const cls = 'c o' + t.o
       + (t.wall ? ' wall' : '')
       + (t.relic ? ' is-relic' : '')
@@ -1413,7 +1413,7 @@ function start() {
   $('rules').innerHTML =
     '<b>Доход:</b> 1 + (2 + ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
 `<b>Действия:</b> ЛКМ — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I за 1 Р (V сохраняется); ♣ с 10 защиты → база I. Зажатие/ПКМ — массово.<br>` +
-    `<b>Правила:</b> выделенный контур захватывается кликом (1 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
+    `<b>Правила:</b> выделенный контур захватывается кликом бесплатно (0 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
 
   $('msg').textContent = 'Ваш ход.';
   render();
@@ -2800,7 +2800,7 @@ function applyServerState(st) {
 }
 
 function renderNetBoard(st) {
-  const encSet = (!over && st.activeOwner === st.you && !playerOut && ap >= 1)
+  const encSet = (!over && st.activeOwner === st.you && !playerOut)
     ? new Set(findEnclosedCells(st.you, -1))
     : new Set();
   for (let i = 0; i < g.length; i++) {

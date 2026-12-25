@@ -126,7 +126,7 @@ class UpkeepRoom {
     const t = this.g[i];
     if (t.wall) return this.hasRelic(who, 'pick') ? 0 : 99;
     if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
-    if (t.o !== 0 && t.o !== who && this.isCellInEnclosed(i, who)) return 1;
+    if (t.o !== who && !t.wall && this.isCellInEnclosed(i, who)) return 0;
     if (t.o !== 0 && t.o !== who && t.def === 0) {
       if ((t.base || t.tree) && this.hasRelic(t.o, 'wall')) return 5;
       if (this.hasRelic(who, 'knife')) return 0;
