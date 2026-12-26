@@ -254,7 +254,7 @@ class UpkeepRoom {
       for (const oStr of Object.keys(byOwner)) {
         const o = +oStr, list = byOwner[o];
         const detail = list.length <= 4 ? list.join(', ') : `${list.length} кл.`;
-        this.addLog(o, `${COLN[this.slots[o - 1].color]}: потеряна связь (${detail})`, arr);
+        this.addLog(o, `${COLN[this.slots[o - 1].color]}: потеряна связь (${detail})`, dropped.filter(d => d.owner === o).map(d => d.i));
       }
     }
     return dropped;
