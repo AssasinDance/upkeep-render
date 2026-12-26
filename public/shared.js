@@ -177,6 +177,87 @@
     return flipped.length * 5 + bonus;
   }
 
+  /* Считает, сколько других клеток владельца owner потеряют связь с базой или ♣,
+     если skipIdx перестанет ему принадлежать (оценка критичных «мостов»). */
+  function countDisconnectedIfRemoved(g, N, skipIdx, owner) {
+    let total = 0;
+    const seen = new Set();
+    const q = [];
+    for (let i = 0; i < g.length; i++) {
+      if (i === skipIdx) continue;
+      const t = g[i];
+      if (t.o === owner) {
+        total++;
+        if (t.base || t.tree) { seen.add(i); q.push(i); }
+      }
+    }
+    while (q.length) {
+      const x = q.pop();
+      for (const y of neighbors(x, N)) {
+        if (y !== skipIdx && g[y].o === owner && !seen.has(y)) { seen.add(y); q.push(y); }
+      }
+    }
+    return total - seen.size;
+  }
+
+  /* Определяет важность узкого прохода (коридора между стенами или краем поля),
+     ведущего к своей базе или ♣ в пределах 4 шагов (0 — не проход). */
+  function chokepointValue(g, N, idx, who) {
+    const r = idx / N | 0, c = idx % N;
+    const blocked = (rr, cc) => rr < 0 || rr >= N || cc < 0 || cc >= N || !!g[rr * N + cc].wall;
+    const verticalPinch = blocked(r - 1, c) && blocked(r + 1, c);
+    const horizontalPinch = blocked(r, c - 1) && blocked(r, c + 1);
+    if (!verticalPinch && !horizontalPinch) return 0;
+    const seen = new Set([idx]);
+    const q = [{ i: idx, d: 0 }];
+    let hasBase = false, hasTree = false;
+    while (q.length) {
+      const { i, d } = q.shift();
+      if (d >= 4) continue;
+      for (const y of neighbors(i, N)) {
+        if (seen.has(y) || g[y].wall) continue;
+        seen.add(y);
+        if (g[y].o === who && g[y].base) hasBase = true;
+        if (g[y].o === who && g[y].tree) hasTree = true;
+        if (g[y].o === who) q.push({ i: y, d: d + 1 });
+      }
+    }
+    if (hasBase) return 3.8;
+    if (hasTree) return 2.8;
+    return 0;
+  }
+
+  /* Обзор на 2–3 клетки вперёд (BFS) от startIdx: помогает ботам видеть цели
+     (базы, ♣ и враждебных соперников) за пределами непосредственных соседей. */
+  function lookaheadBonus(g, N, rel, startIdx, who, Q, vis) {
+    const seen = new Set([startIdx]);
+    const queue = [{ idx: startIdx, dist: 0 }];
+    let score = 0;
+    const decay = [0, 1.0, 0.52, 0.26];
+    while (queue.length) {
+      const { idx, dist } = queue.shift();
+      if (dist >= 3) continue;
+      for (const y of neighbors(idx, N)) {
+        if (seen.has(y) || g[y].wall || (vis && !vis.has(y))) continue;
+        seen.add(y);
+        const t = g[y];
+        const nd = dist + 1;
+        if (t.o !== who) {
+          const w = decay[nd];
+          if (t.base) score += (Q.base * 0.16 + 1.4) * w;
+          else if (t.tree) score += (Q.tree * 0.25 + 0.9) * w;
+          else if (t.o === 0) score += 0.25 * w;
+          if (t.o !== 0) {
+            const anger = Math.max(0, -rel[who][t.o]);
+            if (anger > 0) score += Math.min(4.5, anger * 0.28) * w;
+          }
+          queue.push({ idx: y, dist: nd });
+        }
+      }
+    }
+    return Math.min(7.5, score);
+  }
+
   /* ФАЗА 1 (Двухфазное планирование хода ИИ — взвешенный алгоритм Дейкстры по цене в Р):
      Строит самый дешёвый путь до лучшей видимой цели (база, ♣, реликвия) с обходом защиты. */
   function makeAiPlan(g, N, rel, stratKey, hasRelicFn, who, apTotal, vis) {
@@ -298,12 +379,17 @@
           }
           const adjE = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
           const nearBase = nbs.some(k => g[k].base && g[k].o === who);
-          if (adjE === 0 && !((t.tree || nearBase) && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
+          const ownBridgeRisk = adjE > 0 ? countDisconnectedIfRemoved(g, N, j, who) : 0;
+          const chokeVal = (!t.tree && !nearBase) ? chokepointValue(g, N, j, who) : 0;
+          const isKey = t.tree || nearBase || ownBridgeRisk > 0 || chokeVal > 0;
+          if (adjE === 0 && !(isKey && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
           const adjOpenBase = nearBase && nbs.some(k => g[k].o === who && g[k].base && neighbors(k, N).some(n => g[n].o === 0 && !g[n].wall));
           const defPenalty = t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0);
           const urgentDef = (adjE > 0 && (t.tree || nearBase)) ? (t.def < 2 ? 3.8 : t.def < 3 ? 2.0 : 0.6) : 0;
+          const chokeBonus = chokeVal > 0 ? chokeVal * (adjE > 0 ? 1.35 : 0.9) * (0.5 + Q.fw * 0.4) : 0;
+          const bridgeBonus = ownBridgeRisk > 0 ? Math.min(6, ownBridgeRisk * 1.1) * (0.4 + Q.fw * 0.6) : 0;
           s = adjE * Q.fw - defPenalty + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0)
-            + urgentDef - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
+            + urgentDef + chokeBonus + bridgeBonus - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
           if (s < Q.fth) continue;
         }
       } else {
@@ -341,6 +427,11 @@
           const stratW = Q.atk > 1 ? 0.95 : Q.atk < 0 ? 1.3 : 1.1;
           s += Q.defBaseUrg + maxThreat * stratW * (canBreakNow ? 1.0 : 0.45);
         }
+        s += lookaheadBonus(g, N, rel, j, who, Q, vis);
+        if (isEnemy && canBreakNow) {
+          const cutEnemy = countDisconnectedIfRemoved(g, N, j, t.o);
+          if (cutEnemy > 0) s += Math.min(12, cutEnemy * 2.2);
+        }
         if (plan) s += j === plan.target ? 4.8 : (plan.pathSet.has(j) ? 3.2 : 0);
         if (t.base) s += Q.base + (!isEnemy ? 12 : canBreakNow ? 10 : 0);
         if (t.relic) s += 12 + (!isEnemy ? 5 : 2);
@@ -357,6 +448,7 @@
     ROM, MAXL, COLN, RELIC_KEYS, RELICS, S,
     firstTurnBonus, wallCountFor, encEdgeClasses,
     findEnclosedCells, getEnclosedComponentAt, isCellInEnclosed, simulateEnclosure,
+    countDisconnectedIfRemoved, chokepointValue, lookaheadBonus,
     makeAiPlan, chooseBotMove
   };
 });

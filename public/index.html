@@ -684,7 +684,6 @@ let logs = [];      // Последние записи журнала дейст
 let totalLogs = 0;  // Общий счётчик всех событий в текущей партии
 let activeRelicKeys = [];              // Реликвии, реально размещённые на текущей карте
 let totalRelics = 5;                   // Сколько реликвий нужно для победы на текущей карте
-let relicHold = { owner: 0, sinceTurn: 0 }; // Кто и с какого раунда удерживает весь набор
 let customNetConfig = null;            // Настройки слотов из лобби сетевой игры (если запущено оттуда)
 const MAX_LOGS = 80; // Лимит хранимых строк в журнале, чтобы DOM не разрастался
 
@@ -1470,32 +1469,7 @@ function check() {
     addLog(0, 'Вы выбыли. Наблюдение за игрой ботов.');
   }
 
-  // Альтернативная победа: контроль ВСЕХ реликвий на карте (только если их ≥ 2;
-  // когда на карте 5×5 всего 1 реликвия, она работает как усиление, а не мгновенная победа)
-  const relicWinner = totalRelics > 1 ? alive.find(o => countRelics(o) === totalRelics) : undefined;
-  if (relicWinner) {
-    if (relicHold.owner !== relicWinner) {
-      relicHold = { owner: relicWinner, sinceTurn: turn };
-      const warn = relicWinner === 1
-        ? `Вы удерживаете все ${totalRelics} реликвии — победа через 1 полный раунд!`
-        : `${NAMES[relicWinner]} удерживает все ${totalRelics} реликвии — победа через 1 полный раунд!`;
-      $('msg').textContent = warn;
-      addLog(relicWinner, warn);
-    } else if (turn > relicHold.sinceTurn) {
-      over = true;
-      const txt = relicWinner === 1
-        ? `Победа! Вы удержали все ${totalRelics} реликвии целый раунд!`
-        : `Игра окончена: ${NAMES[relicWinner].toLowerCase()} удержал все ${totalRelics} реликвии целый раунд!`;
-      $('msg').textContent = txt;
-      addLog(relicWinner, txt);
-      recordScores();
-      playSfx(relicWinner === 1 ? 'win' : 'lose');
-      showEndModal(relicWinner === 1 ? 'Победа!' : 'Игра окончена', txt);
-      return over;
-    }
-  } else if (relicHold.owner) {
-    relicHold = { owner: 0, sinceTurn: 0 };
-  }
+  // Реликвии дают только усиления — победы за сбор всего набора нет.
 
   // Полное завершение партии: остался только один выживший или занято всё поле
   if (alive.length === 1) {
@@ -1899,98 +1873,7 @@ function act(i) {
    7. ИСКУССТВЕННЫЙ ИНТЕЛЛЕКТ БОТОВ И ЦИКЛ ХОДОВ
    ============================================================================ */
 
-/* Считает, сколько ДРУГИХ клеток владельца owner потеряют связь с базой или ♣,
-   если клетка skipIdx перестанет принадлежать этому владельцу.
-   Используется ИИ для оценки критичных «мостов» (как своих, так и вражеских). */
-function countDisconnectedIfRemoved(skipIdx, owner) {
-  let total = 0;
-  const seen = new Set();
-  const q = [];
-  for (let i = 0; i < g.length; i++) {
-    if (i === skipIdx) continue;
-    const t = g[i];
-    if (t.o === owner) {
-      total++;
-      if (t.base || t.tree) {
-        seen.add(i);
-        q.push(i);
-      }
-    }
-  }
-  while (q.length) {
-    const x = q.pop();
-    for (const y of nb(x)) {
-      if (y !== skipIdx && g[y].o === owner && !seen.has(y)) {
-        seen.add(y);
-        q.push(y);
-      }
-    }
-  }
-  return total - seen.size;
-}
-
-/* Определяет, является ли клетка idx узким проходом (коридором между стенами
-   или краем поля), ведущим к своей базе или лесопилке ♣ (в пределах 4 шагов).
-   Возвращает числовое значение важности узкого прохода (0 если не проход). */
-function chokepointValue(idx, who) {
-  const r = idx / N | 0, c = idx % N;
-  const blocked = (rr, cc) => rr < 0 || rr >= N || cc < 0 || cc >= N || !!g[rr * N + cc].wall;
-  // Узкий проход: противоположные стороны зажаты стенами или границей поля
-  const verticalPinch = blocked(r - 1, c) && blocked(r + 1, c);
-  const horizontalPinch = blocked(r, c - 1) && blocked(r, c + 1);
-  if (!verticalPinch && !horizontalPinch) return 0;
-
-  // Проверяем, есть ли своя база или ♣ в пределах 4 проходимых шагов
-  const seen = new Set([idx]);
-  const q = [{ i: idx, d: 0 }];
-  let hasBase = false, hasTree = false;
-  while (q.length) {
-    const { i, d } = q.shift();
-    if (d >= 4) continue;
-    for (const y of nb(i)) {
-      if (seen.has(y) || g[y].wall) continue;
-      seen.add(y);
-      if (g[y].o === who && g[y].base) hasBase = true;
-      if (g[y].o === who && g[y].tree) hasTree = true;
-      if (g[y].o === who) q.push({ i: y, d: d + 1 });
-    }
-  }
-  if (hasBase) return 3.8;
-  if (hasTree) return 2.8;
-  return 0;
-}
-
-/* Короткий обзор на 2–3 клетки вперёд (BFS) от клетки startIdx:
-   помогает ботам видеть цели (чужие/нейтральные базы, лесопилки ♣ и
-   ненавистных врагов) за пределами непосредственных соседей. */
-function lookaheadBonus(startIdx, who, Q, vis) {
-  const seen = new Set([startIdx]);
-  const queue = [{ idx: startIdx, dist: 0 }];
-  let score = 0;
-  const decay = [0, 1.0, 0.52, 0.26];
-  while (queue.length) {
-    const { idx, dist } = queue.shift();
-    if (dist >= 3) continue;
-    for (const y of nb(idx)) {
-      if (seen.has(y) || g[y].wall || (vis && !vis.has(y))) continue;
-      seen.add(y);
-      const t = g[y];
-      const nd = dist + 1;
-      if (t.o !== who) {
-        const w = decay[nd];
-        if (t.base) score += (Q.base * 0.16 + 1.4) * w;
-        else if (t.tree) score += (Q.tree * 0.25 + 0.9) * w;
-        else if (t.o === 0) score += 0.25 * w;
-        if (t.o !== 0) {
-          const anger = Math.max(0, -rel[who][t.o]);
-          if (anger > 0) score += Math.min(4.5, anger * 0.28) * w;
-        }
-        queue.push({ idx: y, dist: nd });
-      }
-    }
-  }
-  return Math.min(7.5, score);
-}
+/* Функции countDisconnectedIfRemoved, chokepointValue и lookaheadBonus перенесены в public/shared.js. */
 
 /* ФАЗА 1 (Двухфазное планирование хода — взвешенный алгоритм Дейкстры по цене в AP):
    Строит самый ДЕШЁВЫЙ по очкам ресурсов путь до лучшей видимой цели (база, ♣, реликвия).

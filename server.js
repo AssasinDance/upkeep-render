@@ -381,7 +381,6 @@ class UpkeepRoom {
     this.started = true;
     this.over = false;
     this.winner = 0;
-    this.relicHold = { owner: 0, sinceTurn: 0 };
     this.turn = 1;
     this.activeOwner = 1;
     this.ap = this.apFor(1);
@@ -463,24 +462,7 @@ class UpkeepRoom {
 
   checkWinner() {
     const alive = this.aliveOwners();
-    if (this.totalRelics > 1) {
-      const rw = alive.find(o => this.countRelics(o) === this.totalRelics);
-      if (rw) {
-        if (!this.relicHold || this.relicHold.owner !== rw) {
-          this.relicHold = { owner: rw, sinceTurn: this.turn };
-          const warn = `${COLN[this.slots[rw - 1].color]} удерживает все ${this.totalRelics} реликвии — победа через 1 полный раунд!`;
-          this.lastMsg = warn;
-          this.addLog(rw, warn);
-        } else if (this.turn > this.relicHold.sinceTurn) {
-          this.over = true; this.winner = rw;
-          this.lastMsg = `${COLN[this.slots[rw - 1].color]} победил, удержав все ${this.totalRelics} реликвии целый раунд!`;
-          this.addLog(rw, this.lastMsg); this.recordScores();
-          return true;
-        }
-      } else if (this.relicHold && this.relicHold.owner) {
-        this.relicHold = { owner: 0, sinceTurn: 0 };
-      }
-    }
+    // Реликвии дают только усиления — победы за сбор всего набора нет.
     if (alive.length === 1) {
       const w = alive[0];
       this.over = true; this.winner = w;
@@ -556,14 +538,13 @@ class UpkeepRoom {
     if (delay === 0) {
       // Мгновенный режим: отдаём управление через setImmediate между ходами ботов,
       // чтобы большие поля (16×16) не блокировали другие комнаты.
-      let guard = 0;
       const stepInstant = () => {
         if (this.matchId !== mid || this.over || !this.started) return;
-        if (this.slots[this.activeOwner - 1].role === 'bot' && guard++ < 40) {
+        if (this.slots[this.activeOwner - 1].role === 'bot') {
           this.runBotTurnInstant(this.activeOwner);
           if (!this.over) this.stepNextOwner();
           this.broadcastState();
-          if (!this.over && this.slots[this.activeOwner - 1].role === 'bot' && guard < 40) {
+          if (!this.over && this.slots[this.activeOwner - 1].role === 'bot') {
             this.botTimer = setImmediate(stepInstant);
           } else if (this.slots[this.activeOwner - 1].role !== 'bot') {
             this.lastIdx = -1;
