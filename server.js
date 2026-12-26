@@ -138,7 +138,7 @@ class UpkeepRoom {
     if (t.wall) return this.hasRelic(who, 'pick') && this.nb(i).some(j => this.g[j].o === who);
     // Свою базу до V ур. можно улучшать при окружении; на V ур. — свободно укреплять
     if (t.o === who) return t.base ? (t.lvl < MAXL ? this.isBaseSurrounded(i, who) : true) : true;
-    // Клетка внутри готового замкнутого контура также кликабельна (захват области за 1 Р)
+    // Клетка внутри готового замкнутого контура также кликабельна (бесплатный захват области за 0 Р)
     if (this.isCellInEnclosed(i, who)) return true;
     return this.nb(i).some(j => this.g[j].o === who);
   }
@@ -151,6 +151,10 @@ class UpkeepRoom {
       if (t.tree) income += 1;
     }
     return income;
+  }
+  /* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
+  firstTurnBonus(who) {
+    return this.turn === 1 && who >= 2 ? Math.min(3, who - 1) : 0;
   }
   aliveOwners() {
     const res = [];
@@ -179,8 +183,9 @@ class UpkeepRoom {
   }
 
   /* --- Журнал, история счёта и дипломатия --- */
-  addLog(who, text) {
-    this.logs.unshift({ t: this.turn, who, text });
+  /* Запись в журнал; cells — затронутые клетки для фильтрации по туману войны */
+  addLog(who, text, cells = null) {
+    this.logs.unshift({ t: this.turn, who, text, cells });
     if (this.logs.length > 80) this.logs.length = 80;
   }
   recordScores() {
@@ -249,7 +254,7 @@ class UpkeepRoom {
       for (const oStr of Object.keys(byOwner)) {
         const o = +oStr, list = byOwner[o];
         const detail = list.length <= 4 ? list.join(', ') : `${list.length} кл.`;
-        this.addLog(o, `${COLN[this.slots[o - 1].color]}: потеряна связь (${detail})`);
+        this.addLog(o, `${COLN[this.slots[o - 1].color]}: потеряна связь (${detail})`, arr);
       }
     }
     return dropped;
@@ -257,8 +262,7 @@ class UpkeepRoom {
 
   /* Ищет все клетки, замкнутые контуром игрока who с учётом стен и краёв сетки:
      - стены и клетки who образуют границы контура;
-     - компонента, касающаяся 0 или 1 края сетки, захватывается целиком;
-     - компонента у 2 СОСЕДНИХ краёв (угол) захватывается, только если внутри НЕТ врагов;
+     - ЛЮБОЙ контур (0, 1 или 2 соседних края) захватывается, ТОЛЬКО если внутри НЕТ врагов;
      - компоненты у 2 противоположных или 3–4 краёв считаются открытыми.
      extraIdx >= 0 используется ИИ для предпросмотра захвата. */
   findEnclosedCells(who, extraIdx = -1) {
@@ -290,11 +294,13 @@ class UpkeepRoom {
       if (!touchesWho) continue;
       const edgeCount = (top ? 1 : 0) + (bottom ? 1 : 0) + (left ? 1 : 0) + (right ? 1 : 0);
       let captured = false;
-      if (edgeCount <= 1) {
-        captured = true;
-      } else if (edgeCount === 2) {
-        const opposite = (top && bottom) || (left && right);
-        if (!opposite && !hasEnemy) captured = true;
+      if (!hasEnemy) {
+        if (edgeCount <= 1) {
+          captured = true;
+        } else if (edgeCount === 2) {
+          const opposite = (top && bottom) || (left && right);
+          if (!opposite) captured = true;
+        }
       }
       if (captured) {
         for (const idx of comp) result.push(idx);
@@ -335,9 +341,7 @@ class UpkeepRoom {
       t.o = who; t.def = 0;
       if (prevOwner > 0 && prevOwner !== who) this.penalizeRelation(prevOwner, who, t, prevBaseLvl);
     }
-    if (comp.length) {
-      this.addLog(who, `${COLN[this.slots[who - 1].color]}: захват замкнутой области (+${comp.length} кл.)`);
-    }
+    // Запись в журнал добавляется вызывающим кодом один раз, чтобы не дублировать её.
     return comp;
   }
 
@@ -387,7 +391,11 @@ class UpkeepRoom {
     }
     pos.forEach((p, k) => { this.g[p] = { o: k + 1, base: true, home: k + 1, def: 0, lvl: 1 }; });
 
-    const wc = N <= 8 ? 2 * N : Math.round(N * N * 0.26);
+    // Меньше стен на небольших и средних сетках для простора манёвра и контуров
+    const wc = N <= 6 ? Math.round(N * N * 0.16)
+             : N <= 8 ? Math.round(N * N * 0.18)
+             : N <= 10 ? Math.round(N * N * 0.21)
+             : Math.round(N * N * 0.26);
     const conn = () => {
       const free = [...this.g.keys()].filter(j => !this.g[j].wall);
       const seen = new Set([free[0]]), q = [free[0]];
@@ -479,7 +487,7 @@ class UpkeepRoom {
   applyAction(i, who) {
     const t = this.g[i];
     if (t.wall && this.hasRelic(who, 'pick')) { t.wall = false; t.o = 0; return { r: 'mine', src: -1 }; }
-    // Клик по клетке внутри готового замкнутого контура захватывает всю область за 1 Р
+    // Клик по клетке внутри готового замкнутого контура бесплатно захватывает всю область (0 Р)
     if (t.o !== who && !t.wall) {
       const comp = this.getEnclosedComponentAt(i, who);
       if (comp.length) {
@@ -643,7 +651,7 @@ class UpkeepRoom {
         const mineN = nbs.filter(k => this.g[k].o === who).length;
         const fogAdj = vis ? nbs.some(k => !vis.has(k) && !this.g[k].wall) : false;
         s = (isEnemy ? 2.2 + Q.atk : 2.1 + freeN * 0.45 + (fogAdj ? 1.1 : 0)) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
-        // Если клетка уже внутри готового контура — забираем всю область за 1 Р!
+        // Если клетка уже внутри готового контура — бесплатно забираем всю область (0 Р)!
         const readyComp = !t.wall ? this.getEnclosedComponentAt(j, who) : [];
         if (readyComp.length) {
           let eb = 0;
@@ -708,7 +716,7 @@ class UpkeepRoom {
     }
 
     const who = this.activeOwner;
-    let left = this.apFor(who), steps = 0;
+    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0;
     const tick = () => {
       if (this.matchId !== mid || this.over || !this.started) return;
       const best = left >= 0 && steps++ < 180 ? this.pickBotMove(who, left) : null;
@@ -728,7 +736,7 @@ class UpkeepRoom {
         const d = this.penalizeRelation(prevOwner, who, this.g[best], prevBaseLvl);
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
       }
-      this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote);
+      this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote, src >= 0 ? [best, src] : [best]);
       if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
       this.lastIdx = best;
       this.checkWinner();
@@ -753,12 +761,12 @@ class UpkeepRoom {
       if (this.cnt(next) > 0) break;
     }
     this.activeOwner = next;
-    this.ap = this.apFor(next);
+    this.ap = this.apFor(next) + this.firstTurnBonus(next);
     this.lastMsg = `Ход: ${COLN[this.slots[next - 1].color]}`;
   }
 
   runBotTurnInstant(who) {
-    let left = this.apFor(who), steps = 0;
+    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0;
     while (left >= 0 && !this.over && steps++ < 180) {
       const best = this.pickBotMove(who, left);
       if (best === null) break;
@@ -771,7 +779,7 @@ class UpkeepRoom {
         const d = this.penalizeRelation(prevOwner, who, this.g[best], prevBaseLvl);
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
       }
-      this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote);
+      this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote, src >= 0 ? [best, src] : [best]);
       if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
       this.lastIdx = best;
       if (this.checkWinner()) return;
@@ -837,7 +845,11 @@ class UpkeepRoom {
         totalRelics: this.totalRelics,
         lastIdx: vis === null || vis.has(this.lastIdx) ? this.lastIdx : -1,
         msg: this.lastMsg,
-        logs: this.logs,
+        // Фильтруем журнал по туману войны: скрываем чужие ходы вне области видимости
+        logs: (vis === null
+          ? this.logs
+          : this.logs.filter(entry => !entry.cells || !entry.cells.length || entry.who === you || entry.cells.some(idx => vis.has(idx)))
+        ).map(({ t, who, text }) => ({ t, who, text })),
         over: this.over,
         winner: this.winner,
         scoreHistory: this.scoreHistory
@@ -909,8 +921,18 @@ class UpkeepRoom {
   }
 
   onMessage(raw, sender) {
+    try {
+      this._handleMessage(raw, sender);
+    } catch {
+      // Игнорируем любые некорректные пакеты, чтобы один клиент не мог уронить сервер
+    }
+  }
+
+  _handleMessage(raw, sender) {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+    if (typeof msg.type !== 'string') return;
     const isHost = sender.id === this.hostConnId;
     const you = this.slotOf(sender.id);
 
@@ -920,14 +942,14 @@ class UpkeepRoom {
     };
 
     if (msg.type === 'configure' && isHost && !this.started) {
-      if (typeof msg.N === 'number' && msg.N >= 5 && msg.N <= 16) this.N = msg.N;
+      if (Number.isInteger(msg.N) && msg.N >= 5 && msg.N <= 16) this.N = msg.N;
       if (typeof msg.enableRelics === 'boolean') this.enableRelics = msg.enableRelics;
-      if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8) {
+      if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8 && msg.slots.every(x => x && typeof x === 'object' && !Array.isArray(x))) {
         const nextSlots = msg.slots.map((s, idx) => {
           const prev = this.slots[idx];
           const keepConn = idx === 0 ? this.hostConnId : (prev?.connId || null);
           const role = idx === 0 ? 'host' : (keepConn ? 'human' : (s.role === 'bot' ? 'bot' : 'wait'));
-          const color = Math.max(1, Math.min(8, +s.color || idx + 1));
+          const color = Number.isInteger(s.color) ? Math.max(1, Math.min(8, s.color)) : (idx % 8) + 1;
           return {
             role,
             color,
@@ -959,7 +981,8 @@ class UpkeepRoom {
     // Любой подключённый не-хост может менять ТОЛЬКО свой цвет.
     // Если этот цвет занят ботом — бот автоматически получает свободный цвет.
     if (msg.type === 'set_color' && !this.started && you > 0) {
-      const c = Math.max(1, Math.min(8, +msg.color || 1));
+      if (!Number.isInteger(msg.color) || msg.color < 1 || msg.color > 8) return;
+      const c = msg.color;
       this.slots[you - 1].color = c;
       this.slots[you - 1].name = COLN[c];
       const used = new Set(this.slots.filter((x, i) => i === you - 1 || x.role !== 'bot').map(x => x.color));
@@ -990,7 +1013,8 @@ class UpkeepRoom {
     }
 
     if (msg.type === 'act' && this.started && !this.over && you === this.activeOwner) {
-      const i = +msg.cell;
+      if (!Number.isInteger(msg.cell)) return;
+      const i = msg.cell;
       if (i < 0 || i >= this.g.length) return;
       if (!this.canAct(i, you)) return;
       const c = this.cost(i, you);
@@ -1005,7 +1029,7 @@ class UpkeepRoom {
         const d = this.penalizeRelation(prevOwner, you, this.g[i], prevBaseLvl);
         relNote = ` (отн. -${d} → ${this.rel[prevOwner][you]})`;
       }
-      this.addLog(you, this.describe(you, i, r, prevOwner, src) + relNote);
+      this.addLog(you, this.describe(you, i, r, prevOwner, src) + relNote, src >= 0 ? [i, src] : [i]);
       if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
       this.lastIdx = i;
       this.checkWinner();
@@ -1111,12 +1135,24 @@ const server = http.createServer((req, res) => {
 const wss = new WebSocketServer({ server });
 
 function normalizeRoomId(raw) {
-  const cleaned = decodeURIComponent(String(raw || '')).trim().toUpperCase().replace(/^UPK-?/, '').replace(/[^A-Z0-9]/g, '');
+  let decoded = '';
+  try {
+    decoded = decodeURIComponent(String(raw || ''));
+  } catch {
+    return '';
+  }
+  const cleaned = decoded.trim().toUpperCase().replace(/^UPK-?/, '').replace(/[^A-Z0-9]/g, '');
   return cleaned ? 'UPK-' + cleaned.slice(0, 8) : '';
 }
 
 wss.on('connection', (ws, req) => {
-  const fullUrl = new URL(req.url || '/', 'http://localhost');
+  let fullUrl;
+  try {
+    fullUrl = new URL(req.url || '/', 'http://localhost');
+  } catch {
+    ws.close(1008, 'Invalid URL');
+    return;
+  }
   const m = fullUrl.pathname.match(/^\/(?:parties\/main|ws)\/([^/]+)/);
   if (!m) {
     ws.close(1008, 'Invalid room path');
