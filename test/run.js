@@ -1,0 +1,220 @@
+/* ============================================================================
+   АВТОМАТИЧЕСКИЕ ТЕСТЫ «upkeep» (npm test)
+   ----------------------------------------------------------------------------
+   Проверяют:
+     1) общие правила public/shared.js (соседи, контуры, кэш, бонус 1-го хода,
+        бинарная куча Дейкстры, BFS, единый ИИ);
+     2) отсутствие победы за сбор всех реликвий;
+     3) завершение затяжных партий по лимиту MAX_ROUNDS (победитель и ничья);
+     4) устойчивость server.js к некорректным пакетам и /ws/%;
+     5) инкрементальную передачу scoreHistoryDelta;
+     6) стресс-тест 60 партий ботов на сервере;
+     7) полное прохождение 25 шагов обучения на клиенте.
+   ============================================================================ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(__dirname, '..');
+const sharedSrc = fs.readFileSync(path.join(root, 'public/shared.js'), 'utf8');
+const srvSrc = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const htmlSrc = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+
+// 1. Загрузка общего модуля
+const sCtx = vm.createContext({ Math, Array, Object, Set, Map, Uint8Array, Int32Array });
+vm.runInContext(sharedSrc, sCtx);
+const Shared = sCtx.UpkeepShared;
+
+// Предвычисление соседей
+const nbTbl7 = Shared.getNeighborsTable(7);
+assert.equal(nbTbl7.length, 49);
+assert.deepEqual(Array.from(Shared.neighbors(0, 7)), [7, 1]);
+assert.equal(Shared.getNeighborsTable(7), nbTbl7, 'Таблица соседей должна кэшироваться');
+
+// Бонус первого хода
+assert.equal(Shared.firstTurnBonus(1, 1, 2), 0);
+assert.equal(Shared.firstTurnBonus(1, 2, 2), 2, 'В дуэли второй игрок получает +2');
+assert.equal(Shared.firstTurnBonus(1, 2, 4), 1);
+assert.equal(Shared.firstTurnBonus(1, 3, 4), 2);
+assert.equal(Shared.firstTurnBonus(1, 4, 4), 3);
+assert.equal(Shared.firstTurnBonus(2, 2, 2), 0);
+
+// Контуры не захватывают вражеские клетки и корректно кэшируются
+{
+  const N = 5;
+  const g = Array.from({ length: 25 }, () => ({ o: 0, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null }));
+  g[1 * N + 2].o = 1; g[3 * N + 2].o = 1; g[2 * N + 1].o = 1; g[2 * N + 3].o = 1;
+  const cacheEmpty = Shared.buildEnclosedCache(g, N, 1);
+  assert.deepEqual(Array.from(cacheEmpty.all), [2 * N + 2]);
+  assert.equal(Shared.isCellInEnclosed(g, N, 2 * N + 2, 1, cacheEmpty), true);
+  assert.equal(Shared.getEnclosedComponentAt(g, N, 2 * N + 2, 1, cacheEmpty).length, 1);
+  g[2 * N + 2].o = 2;
+  assert.equal(Shared.findEnclosedCells(g, N, 1, -1).length, 0, 'Контур не должен захватывать врага');
+}
+
+// 2. Загрузка UpkeepRoom из server.js
+const roomStart = srvSrc.indexOf('class UpkeepRoom {');
+const roomEnd = srvSrc.indexOf('/* ============================================================================\n   HTTP + WEBSOCKET СЕРВЕР');
+const rCtx = vm.createContext({
+  Shared, ROM: Shared.ROM, MAXL: Shared.MAXL, COLN: Shared.COLN,
+  RELIC_KEYS: Shared.RELIC_KEYS, RELICS: Shared.RELICS, S: Shared.S,
+  console, Math, Array, Object, Set, Map, String, Number, Boolean, Uint8Array, Int32Array, RegExp, JSON, Date,
+  setTimeout: () => 0, clearTimeout: () => {}, setImmediate: () => 0, clearImmediate: () => {}
+});
+vm.runInContext(srvSrc.slice(roomStart, roomEnd) + '\nthis.UpkeepRoom = UpkeepRoom;', rCtx);
+
+// Отсутствие победы за сбор всех реликвий
+{
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-NORE', getConnections: () => [] });
+  rr.N = 7; rr.enableRelics = true;
+  rr.slots = [
+    { role: 'bot', color: 1, strat: 'uni', connId: null, ready: true, name: 'Синий' },
+    { role: 'bot', color: 2, strat: 'uni', connId: null, ready: true, name: 'Красный' }
+  ];
+  rr.startMatch();
+  rr.totalRelics = 3;
+  rr.g[0].o = 1; rr.g[0].relic = 'knife';
+  rr.g[1].o = 1; rr.g[1].relic = 'ram';
+  rr.g[2].o = 1; rr.g[2].relic = 'wall';
+  assert.equal(rr.checkWinner(), false);
+  rr.turn = 10;
+  assert.equal(rr.checkWinner(), false);
+}
+
+// Лимит раундов MAX_ROUNDS: победа по территории и ничья
+{
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-LIM1', getConnections: () => [] });
+  rr.N = 7;
+  rr.slots = [
+    { role: 'bot', color: 1, strat: 'uni', connId: null, ready: true, name: 'Синий' },
+    { role: 'bot', color: 2, strat: 'uni', connId: null, ready: true, name: 'Красный' }
+  ];
+  rr.startMatch();
+  rr.g[0].o = 1; rr.g[1].o = 1;
+  rr.turn = Shared.MAX_ROUNDS + 1;
+  assert.equal(rr.checkWinner(), true);
+  assert.equal(rr.over, true);
+  assert.equal(rr.winner, 1, 'Должен победить игрок 1 по числу клеток');
+}
+{
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-LIM2', getConnections: () => [] });
+  rr.N = 7;
+  rr.slots = [
+    { role: 'bot', color: 1, strat: 'uni', connId: null, ready: true, name: 'Синий' },
+    { role: 'bot', color: 2, strat: 'uni', connId: null, ready: true, name: 'Красный' }
+  ];
+  rr.startMatch();
+  rr.turn = Shared.MAX_ROUNDS + 1;
+  assert.equal(rr.checkWinner(), true);
+  assert.equal(rr.winner, 0, 'При равенстве клеток должна быть ничья');
+}
+
+// Валидация некорректных пакетов и инкрементальный scoreHistoryDelta
+{
+  const sent = [];
+  const conn = { id: 'c1', send: d => sent.push(JSON.parse(d)) };
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-VAL', getConnections: () => [conn] });
+  rr.onConnect(conn, 'cid1');
+  for (const p of [
+    'bad json', 'null', '[]', '{}', '{"type":1}',
+    '{"type":"configure","N":7.5,"slots":[null,null]}',
+    '{"type":"set_color","color":"red"}',
+    '{"type":"act","cell":"x"}',
+    '{"type":"act","cell":1.5}'
+  ]) rr.onMessage(p, conn);
+  rr.startMatch();
+  const s1 = sent[sent.length - 1];
+  assert.equal(s1.scoreHistoryReset, true);
+  assert.equal(s1.scoreHistoryDelta.length, 1);
+  rr.broadcastState();
+  const s2 = sent[sent.length - 1];
+  assert.equal(s2.scoreHistoryReset, false);
+  assert.equal(s2.scoreHistoryDelta.length, 0, 'Повторная отправка без нового раунда не должна слать всю историю');
+}
+
+// Безопасность normalizeRoomId для /ws/%
+{
+  const normMatch = srvSrc.match(/function normalizeRoomId[\s\S]*?\n\}/);
+  const nCtx = vm.createContext({ decodeURIComponent, String });
+  vm.runInContext(normMatch[0], nCtx);
+  assert.equal(nCtx.normalizeRoomId('%'), '');
+  assert.equal(nCtx.normalizeRoomId('upk-ab12'), 'UPK-AB12');
+}
+
+// Стресс-тест 60 партий ботов (все завершаются не позже MAX_ROUNDS + 1)
+let wins = { aggro: 0, safe: 0, uni: 0, draw: 0 };
+for (let i = 0; i < 60; i++) {
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-ST' + i, getConnections: () => [] });
+  rr.N = 8;
+  rr.enableRelics = (i % 2 === 0);
+  const order = ['aggro', 'safe', 'uni', 'aggro'];
+  rr.slots = order.map((st, idx) => ({ role: 'bot', color: idx + 1, strat: st, connId: null, ready: true, name: Shared.COLN[idx + 1] }));
+  rr.startMatch();
+  while (!rr.over) {
+    rr.runBotTurnInstant(rr.activeOwner);
+    if (!rr.over) rr.stepNextOwner();
+  }
+  assert.ok(rr.turn <= Shared.MAX_ROUNDS + 1, `Партия превысила лимит: turn=${rr.turn}`);
+  if (rr.winner === 0) wins.draw++;
+  else wins[rr.strats[rr.winner]]++;
+}
+
+// Проверка 25 шагов обучения на клиенте
+{
+  const scripts = [...htmlSrc.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  const mainJs = scripts[scripts.length - 1][1];
+  const el = () => ({
+    style: {}, classList: { toggle(){}, add(){}, remove(){}, contains(){ return false; } },
+    addEventListener(){}, setAttribute(){}, appendChild(){}, querySelectorAll(){ return []; },
+    closest(){ return el(); }, focus(){},
+    innerHTML: '', textContent: '', value: '7', checked: false, disabled: false, className: ''
+  });
+  const elems = new Map();
+  const $ = id => { if (!elems.has(id)) elems.set(id, el()); return elems.get(id); };
+  const cCtx = vm.createContext({
+    document: {
+      getElementById: $, createElement: () => el(),
+      documentElement: { style: { setProperty(){} } }, querySelectorAll: () => [], addEventListener(){}
+    },
+    window: { UpkeepShared: Shared, addEventListener(){}, AudioContext: null, webkitAudioContext: null, location: { protocol: 'https:', host: 'example.com' } },
+    localStorage: { getItem(){ return null; }, setItem(){} },
+    navigator: { clipboard: { writeText(){} } },
+    console, setTimeout: fn => { fn(); return 1; }, clearTimeout(){},
+    Math, Array, Object, Set, Map, String, Number, Boolean, Uint8Array, Int32Array, RegExp, JSON, Date, el
+  });
+  const patched = mainJs
+    .replace(/function showScreen[\s\S]*?\n\}/, 'function showScreen(){}')
+    .replace(/function buildGrid[\s\S]*?\n\}/, 'function buildGrid(){ cells = Array.from({length:N*N}, ()=>({b:el(),m:el(),lv:el(),d:el(),rc:[el(),el(),el(),el()]})); }')
+    .replace(/function playSfx[\s\S]*?\n\}/, 'function playSfx(){}')
+    .replace(/function spawnPop[\s\S]*?\n\}/, 'function spawnPop(){}')
+    .replace(/function shakeGrid[\s\S]*?\n\}/, 'function shakeGrid(){}')
+    .replace(/function pulseCell[\s\S]*?\n\}/, 'function pulseCell(){}')
+    .replace(/function renderRelicBar[\s\S]*?\n\}/, 'function renderRelicBar(){}')
+    .replace(/connectNetRoom\([^)]*\);/g, '');
+  vm.runInContext(patched, cCtx);
+  vm.runInContext(`
+    tutActive = true; tutStepIdx = 0; tutHistory = []; enableRelics = true;
+    TUT_STEPS[0].setup();
+    playScriptedBot = function(moves, done) {
+      let botAp = apFor(2);
+      for (const mv of moves) {
+        if (!canAct(mv, 2) || cost(mv, 2) > botAp) throw new Error('Illegal bot move ' + mv);
+        botAp -= cost(mv, 2);
+        const { r } = apply(mv, 2);
+        if (r === 'strip') pruneDisconnected();
+      }
+      done();
+    };
+    for (let i = 0; i < TUT_STEPS.length; i++) {
+      const s = TUT_STEPS[i];
+      if (s.clickAp) { tutStepIdx++; continue; }
+      while (tutStepIdx === i) handleTutorialClick(s.target());
+    }
+    if (handleTutorialClick(tAt(0,6)) !== 'enclose') throw new Error('Bonus contour failed');
+  `, cCtx);
+}
+
+console.log('ALL_TESTS_PASSED', JSON.stringify(wins));

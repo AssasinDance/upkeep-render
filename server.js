@@ -73,14 +73,7 @@ class UpkeepRoom {
   }
 
   /* --- Утилиты сетки --- */
-  nb(i) {
-    const N = this.N, r = i / N | 0, c = i % N, o = [];
-    if (r > 0) o.push(i - N);
-    if (r < N - 1) o.push(i + N);
-    if (c > 0) o.push(i - 1);
-    if (c < N - 1) o.push(i + 1);
-    return o;
-  }
+  nb(i) { return Shared.neighbors(i, this.N); }
   cheb(a, b) {
     const N = this.N;
     return Math.max(Math.abs((a / N | 0) - (b / N | 0)), Math.abs(a % N - b % N));
@@ -117,13 +110,13 @@ class UpkeepRoom {
     }
     return 1;
   }
-  canAct(i, who) {
+  canAct(i, who, encCache = null) {
     const t = this.g[i];
     if (t.wall) return this.hasRelic(who, 'pick') && this.nb(i).some(j => this.g[j].o === who);
     // Свою базу до V ур. можно улучшать при окружении; на V ур. — свободно укреплять
     if (t.o === who) return t.base ? (t.lvl < MAXL ? this.isBaseSurrounded(i, who) : true) : true;
     // Клетка внутри готового замкнутого контура также кликабельна (бесплатный захват области за 0 Р)
-    if (this.isCellInEnclosed(i, who)) return true;
+    if (Shared.isCellInEnclosed(this.g, this.N, i, who, encCache)) return true;
     return this.nb(i).some(j => this.g[j].o === who);
   }
   apFor(who) {
@@ -470,6 +463,27 @@ class UpkeepRoom {
       this.addLog(w, this.lastMsg); this.recordScores();
       return true;
     }
+    if (this.turn > Shared.MAX_ROUNDS) {
+      let maxCnt = -1, leaders = [];
+      for (const o of alive) {
+        const c = this.cnt(o);
+        if (c > maxCnt) { maxCnt = c; leaders = [o]; }
+        else if (c === maxCnt) leaders.push(o);
+      }
+      this.over = true;
+      if (leaders.length === 1) {
+        this.winner = leaders[0];
+        this.lastMsg = `Лимит ${Shared.MAX_ROUNDS} раундов! Побеждает ${COLN[this.slots[this.winner - 1].color]} (${maxCnt} кл.).`;
+        this.addLog(this.winner, this.lastMsg);
+      } else {
+        this.winner = 0;
+        const names = leaders.map(o => COLN[this.slots[o - 1].color]).join(', ');
+        this.lastMsg = `Лимит ${Shared.MAX_ROUNDS} раундов! Ничья: ${names} (${maxCnt} кл.).`;
+        this.addLog(0, this.lastMsg);
+      }
+      this.recordScores();
+      return true;
+    }
     const fw = alive.find(o => this.cnt(o) === this.passableCount());
     if (fw) {
       this.over = true; this.winner = fw;
@@ -492,6 +506,7 @@ class UpkeepRoom {
         this.recordScores();
         this.decayRelations();
         this.penalizeLeader();
+        if (this.checkWinner()) return;
       }
       if (this.cnt(next) > 0) break;
     }
@@ -520,8 +535,8 @@ class UpkeepRoom {
       rel: this.rel,
       stratKey: this.strats[who] || 'uni',
       hasRelic: (w, k) => this.hasRelic(w, k),
-      canAct: (i, w) => this.canAct(i, w),
-      cost: (i, w) => this.cost(i, w),
+      canAct: (i, w, ec) => this.canAct(i, w, ec),
+      cost: (i, w, ec) => this.cost(i, w, ec),
       findMaxBaseNeighbor: (i, w) => this.findMaxBaseNeighbor(i, w)
     }, who, left, plan, vis);
   }
@@ -560,12 +575,13 @@ class UpkeepRoom {
     }
 
     const who = this.activeOwner;
-    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0;
+    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0, lastMove = -1;
     let plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
     const tick = () => {
       if (this.matchId !== mid || this.over || !this.started) return;
-      if (steps > 0 && steps % 3 === 0) plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
-      const best = left >= 0 && steps++ < 180 ? this.pickBotMove(who, left, plan) : null;
+      if (Shared.shouldRefreshPlan(plan, lastMove, this.g, who, steps)) plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
+      const best = left >= 0 && steps++ < Shared.AI_MAX_STEPS ? this.pickBotMove(who, left, plan) : null;
+      lastMove = best === null ? -1 : best;
       if (best === null) {
         this.stepNextOwner();
         if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
@@ -603,6 +619,7 @@ class UpkeepRoom {
         this.recordScores();
         this.decayRelations();
         this.penalizeLeader();
+        if (this.checkWinner()) return;
       }
       if (this.cnt(next) > 0) break;
     }
@@ -612,12 +629,13 @@ class UpkeepRoom {
   }
 
   runBotTurnInstant(who) {
-    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0;
+    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0, lastMove = -1;
     let plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
-    while (left >= 0 && !this.over && steps++ < 180) {
-      if (steps > 1 && steps % 3 === 0) plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
+    while (left >= 0 && !this.over && steps++ < Shared.AI_MAX_STEPS) {
+      if (Shared.shouldRefreshPlan(plan, lastMove, this.g, who, steps)) plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
       const best = this.pickBotMove(who, left, plan);
       if (best === null) break;
+      lastMove = best;
       const prevOwner = this.g[best].o;
       const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
       left -= this.cost(best, who);
@@ -700,8 +718,13 @@ class UpkeepRoom {
         ).map(({ t, who, text }) => ({ t, who, text })),
         over: this.over,
         winner: this.winner,
-        scoreHistory: this.scoreHistory
+        scoreHistoryReset: (conn._sentMatchId !== this.matchId) || (conn._sentScores > this.scoreHistory.length),
+        scoreHistoryDelta: ((conn._sentMatchId !== this.matchId) || (conn._sentScores > this.scoreHistory.length))
+          ? this.scoreHistory
+          : this.scoreHistory.slice(conn._sentScores || 0)
       });
+      conn._sentMatchId = this.matchId;
+      conn._sentScores = this.scoreHistory.length;
     }
   }
 

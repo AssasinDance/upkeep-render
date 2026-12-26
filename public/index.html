@@ -716,14 +716,7 @@ function countRelics(who) {
    ============================================================================ */
 
 /* Возвращает индексы ортогональных соседей клетки i (вверх, вниз, влево, вправо). */
-function nb(i) {
-  const r = i / N | 0, c = i % N, o = [];
-  if (r > 0) o.push(i - N);
-  if (r < N - 1) o.push(i + N);
-  if (c > 0) o.push(i - 1);
-  if (c < N - 1) o.push(i + 1);
-  return o;
-}
+function nb(i) { return window.UpkeepShared.neighbors(i, N); }
 
 /* Расстояние Чебышёва между двумя клетками (используется при расстановке баз и ♣). */
 function cheb(a, b) {
@@ -778,11 +771,11 @@ function cost(i, who) {
 }
 
 /* Может ли игрок who выполнить действие на клетке i прямо сейчас. */
-function canAct(i, who) {
+function canAct(i, who, encCache = null) {
   const t = g[i];
   if (t.wall) return hasRelic(who, 'pick') && nb(i).some(j => g[j].o === who);
   if (t.o === who) return t.base ? (t.lvl < MAXL ? isBaseSurrounded(i, who) : true) : true;
-  if (isCellInEnclosed(i, who)) return true;
+  if (isCellInEnclosed(i, who, encCache)) return true;
   return nb(i).some(j => g[j].o === who);
 }
 
@@ -1472,6 +1465,33 @@ function check() {
   // Реликвии дают только усиления — победы за сбор всего набора нет.
 
   // Полное завершение партии: остался только один выживший или занято всё поле
+  if (turn > window.UpkeepShared.MAX_ROUNDS && alive.length > 1) {
+    let maxCnt = -1, leaders = [];
+    for (const o of alive) {
+      const c = cnt(o);
+      if (c > maxCnt) { maxCnt = c; leaders = [o]; }
+      else if (c === maxCnt) leaders.push(o);
+    }
+    over = true;
+    let title, txt;
+    if (leaders.length === 1) {
+      const w = leaders[0];
+      title = w === 1 ? 'Победа!' : 'Игра окончена';
+      txt = `Лимит ${window.UpkeepShared.MAX_ROUNDS} раундов! Побеждает ${NAMES[w].toLowerCase()} (${maxCnt} кл.).`;
+      addLog(w, txt);
+      playSfx(w === 1 ? 'win' : 'lose');
+    } else {
+      title = 'Ничья!';
+      const names = leaders.map(o => NAMES[o]).join(', ');
+      txt = `Лимит ${window.UpkeepShared.MAX_ROUNDS} раундов! Ничья: ${names} (${maxCnt} кл.).`;
+      addLog(0, txt);
+      playSfx('draw');
+    }
+    $('msg').textContent = txt;
+    recordScores();
+    showEndModal(title, txt);
+    return over;
+  }
   if (alive.length === 1) {
     const w = alive[0];
     over = true;
@@ -1573,8 +1593,8 @@ function getEnclosedComponentAt(idx, who) {
   return window.UpkeepShared.getEnclosedComponentAt(g, N, idx, who);
 }
 
-function isCellInEnclosed(idx, who) {
-  return window.UpkeepShared.isCellInEnclosed(g, N, idx, who);
+function isCellInEnclosed(idx, who, encCache = null) {
+  return window.UpkeepShared.isCellInEnclosed(g, N, idx, who, encCache);
 }
 
 function captureEnclosedComponent(comp, who) {
@@ -1903,10 +1923,12 @@ function aiTurn(who, done) {
 
   // Режим «Мгнов.»: прокручиваем весь ход бота в цикле без рекурсии и задержек
   if (SPEEDS[spdIdx].step === 0) {
-    let guard = 0;
-    while (left >= 0 && !over && guard++ < 250) {
+    let steps = 0, lastMove = -1;
+    while (left >= 0 && !over && steps++ < window.UpkeepShared.AI_MAX_STEPS) {
+      if (window.UpkeepShared.shouldRefreshPlan(plan, lastMove, g, who, steps - 1)) plan = makeAiPlan(who, left, vis);
       const best = chooseAiMove(who, left, plan, vis);
       if (best === null) break;
+      lastMove = best;
       const prevOwner = g[best].o;
       const prevBaseLvl = g[best].base ? g[best].lvl : 0;
       left -= cost(best, who);
@@ -2421,7 +2443,14 @@ function applyServerState(st) {
   rel = st.rel || [];
   logs = st.logs || [];
   totalLogs = logs.length;
-  scoreHistory = st.scoreHistory || [];
+  // Поддерживаем инкрементальную доставку истории очков (только новые точки)
+  if (st.scoreHistoryReset) {
+    scoreHistory = Array.isArray(st.scoreHistoryDelta) ? [...st.scoreHistoryDelta] : (st.scoreHistory || []);
+  } else if (Array.isArray(st.scoreHistoryDelta) && st.scoreHistoryDelta.length) {
+    scoreHistory = scoreHistory.concat(st.scoreHistoryDelta);
+  } else if (Array.isArray(st.scoreHistory)) {
+    scoreHistory = st.scoreHistory;
+  }
   STR = Array.from({ length: BOTS }, (_, k) => st.strats[k + 2] || 'uni');
   NAMES = ['', ...st.slots.map((s, idx) => idx + 1 === st.you ? 'Вы' : COLN[s.color])];
   st.slots.forEach((s, idx) => {
