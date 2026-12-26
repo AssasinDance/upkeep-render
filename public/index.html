@@ -279,6 +279,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 .c.wall{background:repeating-linear-gradient(45deg,var(--fg) 0 2px,transparent 2px 7px);opacity:.4;cursor:default}
 /* Туман войны: клетка вне области видимости игрока */
 .c.fog{background:rgba(28,28,26,.22);color:transparent;cursor:default;box-shadow:none}
+@media (max-width:420px){#tut-box{height:176px}}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .c.fog{background:#121211}}
 :root[data-theme="dark"] .c.fog{background:#121211}
 
@@ -313,16 +314,19 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 @keyframes tutPulse{0%,100%{box-shadow:inset 0 0 0 3px #ffe07d,0 0 0 2px rgba(255,224,125,.55)}50%{box-shadow:inset 0 0 0 3px #fff,0 0 12px rgba(255,224,125,.9)}}
 .c.tut-target{z-index:5;cursor:pointer!important;animation:tutPulse 1.1s ease-in-out infinite}
 #tut-box{
-  margin:0 auto 10px;padding:10px 12px;max-width:460px;
+  /* Фиксированная высота исключает «скачки» игрового поля при смене длины текста шагов */
+  box-sizing:border-box;display:flex;flex-direction:column;
+  height:146px;margin:0 auto 10px;padding:10px 12px;max-width:460px;
   background:var(--panel);border:1.5px solid #f2c94c;border-radius:10px;
   text-align:left;font-size:.86rem;line-height:1.45;
 }
-#tut-head{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:4px;font-size:.8rem;opacity:.85}
+#tut-head{flex:none;display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:4px;font-size:.8rem;opacity:.85}
+#tut-text{flex:1;overflow-y:auto}
 #tut-back,#tut-exit{padding:4px 10px;font-size:.76rem;border-radius:6px}
 #tut-back:disabled{opacity:.38;cursor:default}
 #tut-next{padding:4px 10px;font-size:.76rem;border-radius:6px}
+#ap-wrap{display:inline-block;padding:5px 12px;border-radius:10px}
 .ap.tut-res-glow{
-  display:inline-block;padding:5px 12px;border-radius:10px;
   cursor:pointer;animation:tutPulse 1.1s ease-in-out infinite;
 }
 /* Подсветка доступных для атаки/захвата клеток */
