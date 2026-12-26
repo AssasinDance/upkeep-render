@@ -615,6 +615,7 @@ select:disabled{opacity:.42;cursor:default}
   </div>
 </div>
 
+<script src="shared.js"></script>
 <script>
 /* ============================================================================
    1. КОНСТАНТЫ И ГЛОБАЛЬНОЕ СОСТОЯНИЕ ИГРЫ
@@ -838,7 +839,7 @@ function apFor(who) {
 }
 /* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
 function firstTurnBonus(who) {
-  return turn === 1 && who >= 2 ? Math.min(3, who - 1) : 0;
+  return window.UpkeepShared.firstTurnBonus(turn, who);
 }
 
 /* Вычисляет множество клеток, видимых участнику who (туман войны):
@@ -1352,11 +1353,7 @@ function start() {
   // Генерация кластерных стен с проверкой связности (BFS), чтобы не было изолированных зон.
   // На больших полях (N > 8) масштабируем число препятствий по площади (~26%),
   // чтобы крупные карты не оставались слишком пустыми.
-  // Меньше стен на небольших и средних сетках для простора манёвра и контуров
-  const wc = N <= 6 ? Math.round(N * N * 0.16)
-           : N <= 8 ? Math.round(N * N * 0.18)
-           : N <= 10 ? Math.round(N * N * 0.21)
-           : Math.round(N * N * 0.26);
+  const wc = window.UpkeepShared.wallCountFor(N);
   const conn = () => {
     const free = [...g.keys()].filter(j => !g[j].wall);
     const seen = new Set([free[0]]), q = [free[0]];
@@ -1600,81 +1597,19 @@ function logDropped(dropped) {
 /* Возвращает классы внешних сторон замкнутого контура (enc-t/b/l/r),
    чтобы бирюзовая рамка шла только по внешнему периметру всей области, а не по каждой клетке. */
 function encEdgeClasses(i, encSet) {
-  if (!encSet.has(i)) return '';
-  const r = i / N | 0, c = i % N;
-  let cls = ' can-enclose';
-  if (r === 0 || !encSet.has(i - N)) cls += ' enc-t';
-  if (r === N - 1 || !encSet.has(i + N)) cls += ' enc-b';
-  if (c === 0 || !encSet.has(i - 1)) cls += ' enc-l';
-  if (c === N - 1 || !encSet.has(i + 1)) cls += ' enc-r';
-  return cls;
+  return window.UpkeepShared.encEdgeClasses(i, N, encSet);
 }
 
 function findEnclosedCells(who, extraIdx = -1) {
-  const isBorder = i => g[i].wall || g[i].o === who || i === extraIdx;
-  const visited = new Uint8Array(g.length);
-  const result = [];
-  for (let start = 0; start < g.length; start++) {
-    if (visited[start] || isBorder(start)) continue;
-    const comp = [], q = [start];
-    visited[start] = 1;
-    let top = false, bottom = false, left = false, right = false;
-    let hasEnemy = false, touchesWho = false;
-    let head = 0;
-    while (head < q.length) {
-      const x = q[head++];
-      comp.push(x);
-      const r = x / N | 0, c = x % N;
-      if (r === 0) top = true;
-      if (r === N - 1) bottom = true;
-      if (c === 0) left = true;
-      if (c === N - 1) right = true;
-      if (g[x].o !== 0 && g[x].o !== who) hasEnemy = true;
-      for (const y of nb(x)) {
-        if (g[y].o === who || y === extraIdx) { touchesWho = true; continue; }
-        if (!g[y].wall && !visited[y]) { visited[y] = 1; q.push(y); }
-      }
-    }
-    if (!touchesWho) continue;
-    const edgeCount = (top ? 1 : 0) + (bottom ? 1 : 0) + (left ? 1 : 0) + (right ? 1 : 0);
-    let captured = false;
-    if (!hasEnemy) {
-      if (edgeCount <= 1) {
-        captured = true;
-      } else if (edgeCount === 2) {
-        const opposite = (top && bottom) || (left && right);
-        if (!opposite) captured = true;
-      }
-    }
-    if (captured) {
-      for (const idx of comp) result.push(idx);
-    }
-  }
-  return result;
+  return window.UpkeepShared.findEnclosedCells(g, N, who, extraIdx);
 }
 
-/* Возвращает связную замкнутую область, содержащую idx (или []). */
 function getEnclosedComponentAt(idx, who) {
-  const t = g[idx];
-  if (!t || t.wall || t.o === who) return [];
-  const all = findEnclosedCells(who, -1);
-  if (!all.includes(idx)) return [];
-  const set = new Set(all);
-  const comp = [], seen = new Set([idx]), q = [idx];
-  while (q.length) {
-    const x = q.pop();
-    comp.push(x);
-    for (const y of nb(x)) {
-      if (set.has(y) && !seen.has(y)) { seen.add(y); q.push(y); }
-    }
-  }
-  return comp;
+  return window.UpkeepShared.getEnclosedComponentAt(g, N, idx, who);
 }
 
 function isCellInEnclosed(idx, who) {
-  const t = g[idx];
-  if (!t || t.wall || t.o === who || t.fog) return false;
-  return findEnclosedCells(who, -1).includes(idx);
+  return window.UpkeepShared.isCellInEnclosed(g, N, idx, who);
 }
 
 function captureEnclosedComponent(comp, who) {
@@ -1689,21 +1624,9 @@ function captureEnclosedComponent(comp, who) {
 }
 
 function simulateEnclosure(idx, who) {
-  const flipped = findEnclosedCells(who, idx);
-  if (!flipped.length) return 0;
-  let bonus = 0;
-  for (const i of flipped) {
-    const t = g[i];
-    if (t.base) bonus += 16;
-    if (t.relic) bonus += 14;
-    if (t.tree) bonus += 6;
-    if (t.o !== 0) bonus += 2;
-  }
-  return flipped.length * 5 + bonus;
+  return window.UpkeepShared.simulateEnclosure(g, N, idx, who);
 }
 
-/* Применяет одно игровое действие игрока who к клетке i.
-   Возвращает { r: код_результата, src: индекс_исходной_базы_при_делении }. */
 function apply(i, who) {
   const t = g[i];
   if (t.wall && hasRelic(who, 'pick')) {
@@ -2083,78 +2006,7 @@ function lookaheadBonus(startIdx, who, Q, vis) {
    Благодаря учёту защиты клеток на пути бот сам обходит укреплённые клетки с фланга,
    вместо того чтобы биться в лоб об высокую защиту, когда рядом есть открытый обход. */
 function makeAiPlan(who, apTotal, vis) {
-  const Q = S[STR[who - 2]];
-  const hasRam = hasRelic(who, 'ram');
-  const hasKnife = hasRelic(who, 'knife');
-  const dist = new Map(); // минимальная стоимость в AP до клетки
-  const hops = new Map(); // число шагов (чтобы не уходить дальше 6 клеток)
-  const prev = new Map();
-  const pq = [];          // простая очередь с выбором минимума (сетки небольшие)
-
-  // Стоимость захода в клетку y с учётом реликвий
-  const stepApCost = y => {
-    const yt = g[y];
-    if (yt.o === who) return 0;
-    if (yt.o === 0) return 1;
-    const defCost = yt.def > 0 ? (hasRam ? 1 : yt.def) : 0;
-    const stripCost = (yt.base || yt.tree) && hasRelic(yt.o, 'wall') ? 5 : (hasKnife ? 0 : 1);
-    return defCost + stripCost + 1; // +1 за захват освободившейся клетки
-  };
-
-  for (let i = 0; i < g.length; i++) {
-    if (g[i].o === who) {
-      dist.set(i, 0);
-      hops.set(i, 0);
-      pq.push({ i, c: 0 });
-    }
-  }
-  while (pq.length) {
-    let mi = 0;
-    for (let k = 1; k < pq.length; k++) if (pq[k].c < pq[mi].c) mi = k;
-    const { i: x, c: curC } = pq.splice(mi, 1)[0];
-    if (curC > dist.get(x)) continue;
-    const h = hops.get(x);
-    if (h >= 6) continue;
-    for (const y of nb(x)) {
-      if (g[y].wall || (vis && !vis.has(y))) continue;
-      const nc = curC + stepApCost(y);
-      if (!dist.has(y) || nc < dist.get(y)) {
-        dist.set(y, nc);
-        hops.set(y, h + 1);
-        prev.set(y, x);
-        pq.push({ i: y, c: nc });
-      }
-    }
-  }
-
-  // Выбираем самую выгодную видимую цель с учётом реальной цены обходного пути
-  let target = -1, bestScore = -1e9;
-  for (const [idx, estCost] of dist.entries()) {
-    if (estCost === 0) continue;
-    const t = g[idx];
-    if (!t.base && !t.tree && !t.relic) continue;
-    let val = t.base ? Q.base + 8 : t.relic ? 14 : Q.tree + 4;
-    if (t.o !== 0) {
-      const anger = Math.max(0, -rel[who][t.o]);
-      val += Math.min(16, anger * 0.7);
-      if (rel[who][t.o] > 0) val -= rel[who][t.o] * 0.12;
-    }
-    if (estCost <= apTotal) val += 7;
-    const sc = val - estCost * (0.9 + Q.cp * 0.25);
-    if (sc > bestScore) { bestScore = sc; target = idx; }
-  }
-
-  // Собираем клетки САМОГО ДЕШЁВОГО (в том числе обходного) пути до цели
-  const pathSet = new Set();
-  if (target !== -1) {
-    let cur = target;
-    while (cur !== undefined && dist.get(cur) > 0) {
-      pathSet.add(cur);
-      cur = prev.get(cur);
-    }
-  }
-
-  return { target, pathSet };
+  return window.UpkeepShared.makeAiPlan(g, N, rel, STR[who - 2], hasRelic, who, apTotal, vis);
 }
 
 /* ФАЗА 2 (Выбор конкретного клика по оптимизированной эвристике):

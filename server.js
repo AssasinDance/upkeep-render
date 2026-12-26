@@ -14,39 +14,21 @@
      на русском языке, синхронно с клиентом public/index.html.
    ============================================================================ */
 
-const ROM = ['', 'I', 'II', 'III', 'IV', 'V'];
-const MAXL = 5;
-const COLN = ['', 'Синий', 'Красный', 'Зелёный', 'Жёлтый', 'Фиолетовый', 'Бирюзовый', 'Коричневый', 'Розовый'];
-const RELIC_KEYS = ['knife', 'ram', 'wall', 'flask', 'pick'];
-const RELICS = {
-  knife: { name: 'Нож',   desc: 'снятие цвета без защиты бесплатно (0 Р)' },
-  ram:   { name: 'Таран', desc: 'уничтожает всю защиту врага за 1 Р' },
-  wall:  { name: 'Стена', desc: 'снятие цвета с ваших баз и ♣ стоит 5 Р' },
-  flask: { name: 'Колба', desc: 'укрепление дерева ♣ превращает его в базу I' },
-  pick:  { name: 'Кирка', desc: 'бесплатно ломает стену (0 Р)' }
-};
+import vm from 'node:vm';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
 
-/* Архетипы ИИ (те же веса, что и в одиночном клиенте) */
-const S = {
-  aggro: {
-    cp: 0.5, up: 0.8, split: 4.0, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
-    fw: 0.8, fd: 1.1, ft: 2.2, fb: 2.0, fth: 0.8, calmDefCap: 1, maxDef: 4,
-    defBaseUrg: 5.5, defTreeUrg: 2.0, closeRing: 6.0,
-    d: 'агрессор (рвётся к базам и ♣)'
-  },
-  safe: {
-    cp: 1.6, up: 3.0, split: 6.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
-    fw: 2.2, fd: 0.55, ft: 6.5, fb: 6.0, fth: 0.05, calmDefCap: 3, maxDef: 7,
-    defBaseUrg: 9.5, defTreeUrg: 4.2, closeRing: 10.5,
-    d: 'осторожный (укрепляет ♣, окружение баз и бережёт ресурсы)'
-  },
-  uni: {
-    cp: 0.8, up: 5.2, split: 9.2, splitMin: 1.5, atk: 0, base: 13, tree: 2,
-    fw: 1.4, fd: 0.75, ft: 4.0, fb: 3.4, fth: 0.15, calmDefCap: 2, maxDef: 5,
-    defBaseUrg: 7.8, defTreeUrg: 3.0, closeRing: 8.8,
-    d: 'универсал (упор на экономику и развитие баз)'
-  }
-};
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const SHARED_JS = fs.readFileSync(path.join(PUBLIC_DIR, 'shared.js'), 'utf8');
+const _sharedCtx = vm.createContext({ Math, Array, Object, Set, Map, Uint8Array });
+vm.runInContext(SHARED_JS, _sharedCtx);
+const Shared = _sharedCtx.UpkeepShared;
+const { ROM, MAXL, COLN, RELIC_KEYS, RELICS, S } = Shared;
 
 class UpkeepRoom {
   constructor(room) {
@@ -154,7 +136,7 @@ class UpkeepRoom {
   }
   /* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
   firstTurnBonus(who) {
-    return this.turn === 1 && who >= 2 ? Math.min(3, who - 1) : 0;
+    return Shared.firstTurnBonus(this.turn, who);
   }
   aliveOwners() {
     const res = [];
@@ -266,71 +248,15 @@ class UpkeepRoom {
      - компоненты у 2 противоположных или 3–4 краёв считаются открытыми.
      extraIdx >= 0 используется ИИ для предпросмотра захвата. */
   findEnclosedCells(who, extraIdx = -1) {
-    const N = this.N, g = this.g;
-    const isBorder = i => g[i].wall || g[i].o === who || i === extraIdx;
-    const visited = new Uint8Array(g.length);
-    const result = [];
-    for (let start = 0; start < g.length; start++) {
-      if (visited[start] || isBorder(start)) continue;
-      const comp = [], q = [start];
-      visited[start] = 1;
-      let top = false, bottom = false, left = false, right = false;
-      let hasEnemy = false, touchesWho = false;
-      let head = 0;
-      while (head < q.length) {
-        const x = q[head++];
-        comp.push(x);
-        const r = x / N | 0, c = x % N;
-        if (r === 0) top = true;
-        if (r === N - 1) bottom = true;
-        if (c === 0) left = true;
-        if (c === N - 1) right = true;
-        if (g[x].o !== 0 && g[x].o !== who) hasEnemy = true;
-        for (const y of this.nb(x)) {
-          if (g[y].o === who || y === extraIdx) { touchesWho = true; continue; }
-          if (!g[y].wall && !visited[y]) { visited[y] = 1; q.push(y); }
-        }
-      }
-      if (!touchesWho) continue;
-      const edgeCount = (top ? 1 : 0) + (bottom ? 1 : 0) + (left ? 1 : 0) + (right ? 1 : 0);
-      let captured = false;
-      if (!hasEnemy) {
-        if (edgeCount <= 1) {
-          captured = true;
-        } else if (edgeCount === 2) {
-          const opposite = (top && bottom) || (left && right);
-          if (!opposite) captured = true;
-        }
-      }
-      if (captured) {
-        for (const idx of comp) result.push(idx);
-      }
-    }
-    return result;
+    return Shared.findEnclosedCells(this.g, this.N, who, extraIdx);
   }
 
-  /* Возвращает массив индексов замкнутой компоненты, содержащей клетку idx (или []). */
   getEnclosedComponentAt(idx, who) {
-    const t = this.g[idx];
-    if (!t || t.wall || t.o === who) return [];
-    const all = this.findEnclosedCells(who, -1);
-    if (!all.includes(idx)) return [];
-    const set = new Set(all);
-    const comp = [], seen = new Set([idx]), q = [idx];
-    while (q.length) {
-      const x = q.pop();
-      comp.push(x);
-      for (const y of this.nb(x)) {
-        if (set.has(y) && !seen.has(y)) { seen.add(y); q.push(y); }
-      }
-    }
-    return comp;
+    return Shared.getEnclosedComponentAt(this.g, this.N, idx, who);
   }
 
   isCellInEnclosed(idx, who) {
-    const t = this.g[idx];
-    if (!t || t.wall || t.o === who) return false;
-    return this.findEnclosedCells(who, -1).includes(idx);
+    return Shared.isCellInEnclosed(this.g, this.N, idx, who);
   }
 
   captureEnclosedComponent(comp, who) {
@@ -346,17 +272,7 @@ class UpkeepRoom {
   }
 
   simulateEnclosure(idx, who) {
-    const flipped = this.findEnclosedCells(who, idx);
-    if (!flipped.length) return 0;
-    let bonus = 0;
-    for (const i of flipped) {
-      const t = this.g[i];
-      if (t.base) bonus += 16;
-      if (t.relic) bonus += 14;
-      if (t.tree) bonus += 6;
-      if (t.o !== 0) bonus += 2;
-    }
-    return flipped.length * 5 + bonus;
+    return Shared.simulateEnclosure(this.g, this.N, idx, who);
   }
 
   /* --- Генерация карты и старт партии --- */
@@ -391,11 +307,7 @@ class UpkeepRoom {
     }
     pos.forEach((p, k) => { this.g[p] = { o: k + 1, base: true, home: k + 1, def: 0, lvl: 1 }; });
 
-    // Меньше стен на небольших и средних сетках для простора манёвра и контуров
-    const wc = N <= 6 ? Math.round(N * N * 0.16)
-             : N <= 8 ? Math.round(N * N * 0.18)
-             : N <= 10 ? Math.round(N * N * 0.21)
-             : Math.round(N * N * 0.26);
+    const wc = Shared.wallCountFor(N);
     const conn = () => {
       const free = [...this.g.keys()].filter(j => !this.g[j].wall);
       const seen = new Set([free[0]]), q = [free[0]];
@@ -599,7 +511,14 @@ class UpkeepRoom {
   }
 
   /* Выбор одного шага ИИ бота who (с учётом тумана войны, реликвий и отношений) */
-  pickBotMove(who, left) {
+  makeAiPlan(who, apTotal, vis) {
+    return Shared.makeAiPlan(
+      this.g, this.N, this.rel, this.strats[who] || 'uni',
+      (w, k) => this.hasRelic(w, k), who, apTotal, vis
+    );
+  }
+
+  pickBotMove(who, left, plan = null) {
     const Q = S[this.strats[who] || 'uni'];
     const vis = this.getVisibleSet(who);
     let best = null, bs = -1e9;
@@ -682,6 +601,8 @@ class UpkeepRoom {
           const stratW = Q.atk > 1 ? 0.95 : Q.atk < 0 ? 1.3 : 1.1;
           s += Q.defBaseUrg + maxThreat * stratW * (canBreakNow ? 1.0 : 0.45);
         }
+        // Бонус следования плану хода по Дейкстре (общий с одиночным клиентом makeAiPlan)
+        if (plan) s += j === plan.target ? 4.8 : (plan.pathSet.has(j) ? 3.2 : 0);
         if (t.base) s += Q.base + (!isEnemy ? 12 : canBreakNow ? 10 : 0);
         if (t.relic) s += 12 + (!isEnemy ? 5 : 2);
         if (t.tree) s += Q.tree + (canBreakNow ? 5.5 : 0);
@@ -717,9 +638,11 @@ class UpkeepRoom {
 
     const who = this.activeOwner;
     let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0;
+    let plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
     const tick = () => {
       if (this.matchId !== mid || this.over || !this.started) return;
-      const best = left >= 0 && steps++ < 180 ? this.pickBotMove(who, left) : null;
+      if (steps > 0 && steps % 3 === 0) plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
+      const best = left >= 0 && steps++ < 180 ? this.pickBotMove(who, left, plan) : null;
       if (best === null) {
         this.stepNextOwner();
         if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
@@ -767,8 +690,10 @@ class UpkeepRoom {
 
   runBotTurnInstant(who) {
     let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0;
+    let plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
     while (left >= 0 && !this.over && steps++ < 180) {
-      const best = this.pickBotMove(who, left);
+      if (steps > 1 && steps % 3 === 0) plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
+      const best = this.pickBotMove(who, left, plan);
       if (best === null) break;
       const prevOwner = this.g[best].o;
       const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
@@ -1080,15 +1005,6 @@ class UpkeepRoom {
    изолированными комнатами UpkeepRoom на маршруте /parties/main/<ROOM_CODE>
    (и /ws/<ROOM_CODE>). Пустые комнаты очищаются через 10 минут.
    ============================================================================ */
-import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { WebSocketServer } from 'ws';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PUBLIC_DIR = path.join(__dirname, 'public');
 const INDEX_HTML = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'));
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -1125,6 +1041,11 @@ const server = http.createServer((req, res) => {
   if (url === '/health') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('ok');
+    return;
+  }
+  if (url === '/shared.js') {
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+    res.end(SHARED_JS);
     return;
   }
   // Для всех обычных запросов отдаём клиент игры
