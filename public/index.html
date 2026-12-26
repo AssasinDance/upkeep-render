@@ -3065,6 +3065,9 @@ const TUT_STEPS = [
       g[tAt(0, 4)].wall = true; // E1
       g[tAt(1, 4)].wall = true; // E2
 
+      // Вражеская лесопилка с защитой 4 на D1 (внутри будущего обычного контура)
+      g[tAt(0, 3)] = { o: 2, base: false, def: 4, lvl: 0, tree: true, wall: false, relic: null }; // D1
+
       // Реликвия «Таран» на G3 (видна с 1-го хода)
       g[tAt(2, 6)].relic = 'ram';
       activeRelicKeys = ['ram']; totalRelics = 1;
@@ -3161,7 +3164,7 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 18 · Бесплатный захват контура со стенами',
-    text: 'Вся область из 4 клеток (C1, C2, D1, D2) подсветилась бирюзовой рамкой — нажмите на D2, чтобы захватить её БЕСПЛАТНО.',
+    text: 'Вся область из 4 клеток (C1, C2, D1, D2) подсветилась бирюзовой рамкой — даже с вражеской лесопилкой D1 (защита 4) внутри! Нажмите на D2, чтобы захватить её БЕСПЛАТНО.',
     target: () => tAt(1, 3) // D2 captures all 4 for 0!
   },
   {
@@ -3213,9 +3216,12 @@ function renderTutorial() {
   $('ap-wrap').classList.toggle('tut-res-glow', !!step.glowAp && !tutBusy);
 
   const encSet = new Set(findEnclosedCells(1, -1));
+  const isFinalStep = tutStepIdx === TUT_STEPS.length - 1;
   for (let i = 0; i < g.length; i++) {
     const t = g[i], c = cells[i];
     const isTarget = !tutBusy && i === targetIdx;
+    // На шаге 24 даём игроку дополнительно забрать появившийся контур (на ход обучения не влияет)
+    const isFreeContour = !tutBusy && isFinalStep && encSet.has(i);
     const cls = 'c o' + t.o
       + (t.wall ? ' wall' : '')
       + (t.relic ? ' is-relic' : '')
@@ -3230,7 +3236,7 @@ function renderTutorial() {
     let cornerSyms = ['', '', '', ''];
     if (t.base && t.o > 0) RELIC_KEYS.filter(k => hasRelic(t.o, k)).slice(0, 4).forEach((k, idx) => { cornerSyms[idx] = RELICS[k].sym; });
     for (let idx = 0; idx < 4; idx++) c.rc[idx].textContent = cornerSyms[idx];
-    c.b.disabled = tutBusy || !isTarget;
+    c.b.disabled = tutBusy || !(isTarget || isFreeContour);
   }
   renderRelicBar();
   $('trn').textContent = turn;
@@ -3313,6 +3319,22 @@ function prevTutorialStep() {
 function handleTutorialClick(i) {
   if (tutBusy) return;
   const step = TUT_STEPS[tutStepIdx];
+  // На финальном шаге (Шаг 24) и после него разрешаем бесплатно забрать появившийся контур
+  if ((!step || tutStepIdx === TUT_STEPS.length - 1) && (!step || i !== step.target())) {
+    const encSet = new Set(findEnclosedCells(1, -1));
+    if (encSet.has(i)) {
+      const r = apply(i, 1).r;
+      if (r === 'enclose') {
+        pruneDisconnected();
+        playSfx('alchemy');
+        spawnPop(i, 'Бесплатно!', '#7cffc8');
+        shakeGrid();
+        if (!step) renderTutorialBoardOnly();
+        else renderTutorial();
+      }
+      return r;
+    }
+  }
   if (!step || step.clickAp || i !== step.target()) return;
   tutHistory.push(cloneState());
   const moveCost = cost(i, 1);
@@ -3335,16 +3357,18 @@ function handleTutorialClick(i) {
 }
 
 function renderTutorialBoardOnly() {
+  const encSet = new Set(findEnclosedCells(1, -1));
   for (let i = 0; i < g.length; i++) {
     const t = g[i], c = cells[i];
-    c.b.className = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '') + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '');
+    const canEnc = encSet.has(i);
+    c.b.className = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '') + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (canEnc ? ' can-enclose act' : '');
     c.m.textContent = t.base ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
     c.lv.textContent = t.base ? ROM[t.lvl] : '';
     c.d.textContent = t.def > 0 ? String(t.def) : '';
     let cornerSyms = ['', '', '', ''];
     if (t.base && t.o > 0) RELIC_KEYS.filter(k => hasRelic(t.o, k)).slice(0, 4).forEach((k, idx) => { cornerSyms[idx] = RELICS[k].sym; });
     for (let idx = 0; idx < 4; idx++) c.rc[idx].textContent = cornerSyms[idx];
-    c.b.disabled = true;
+    c.b.disabled = !canEnc;
   }
   renderRelicBar();
   $('ap').textContent = `${ap} (доход ${apFor(1)})`;
