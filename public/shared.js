@@ -6,7 +6,8 @@
      - генерация числа стен (wallCountFor) и компенсация 1-го хода (firstTurnBonus);
      - замкнутые контуры (findEnclosedCells, getEnclosedComponentAt,
        isCellInEnclosed, simulateEnclosure, encEdgeClasses);
-     - двухфазное планирование хода ИИ по Дейкстре (makeAiPlan).
+     - полный двухфазный ИИ: планировщик Дейкстры (makeAiPlan) И выбор клика
+       (chooseBotMove), чтобы одиночные и сетевые боты играли абсолютно одинаково.
 
    Работает без сборщика и в браузере (<script src="shared.js">), и в Node.js.
    ============================================================================ */
@@ -29,7 +30,9 @@
     pick:  { sym: '⛏', name: 'Кирка', desc: 'бесплатно ломает стену (0 Р)' }
   };
 
-  /* Единые веса стратегий ИИ для одиночной и сетевой игры */
+  /* Единые веса стратегий ИИ для одиночной и сетевой игры.
+     Осторожный (safe) сбалансирован: укрепляет ключевые точки и бережёт базы,
+     но больше не «запирается» в углу без экспансии и контратак. */
   const S = {
     aggro: {
       cp: 0.5, up: 0.8, split: 4.0, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
@@ -38,9 +41,9 @@
       d: 'агрессор (рвётся к базам и ♣)'
     },
     safe: {
-      cp: 1.6, up: 3.0, split: 6.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
-      fw: 2.2, fd: 0.55, ft: 6.5, fb: 6.0, fth: 0.05, calmDefCap: 3, maxDef: 7,
-      defBaseUrg: 9.5, defTreeUrg: 4.2, closeRing: 10.5,
+      cp: 0.92, up: 3.6, split: 7.2, splitMin: 1.4, atk: 0.35, base: 15.0, tree: 5.0,
+      fw: 1.45, fd: 0.85, ft: 3.6, fb: 3.5, fth: 0.4, calmDefCap: 2, maxDef: 5,
+      defBaseUrg: 10.0, defTreeUrg: 4.2, closeRing: 10.5,
       d: 'осторожный (укрепляет ♣, окружение баз и бережёт ресурсы)'
     },
     uni: {
@@ -51,9 +54,13 @@
     }
   };
 
-  /* Компенсация преимущества первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
-  function firstTurnBonus(turn, who) {
-    return turn === 1 && who >= 2 ? Math.min(3, who - 1) : 0;
+  /* Компенсация преимущества первого хода:
+     - в дуэли (playerCount === 2): второму игроку +2 ресурса (по замерам 52/48 вместо 58/42);
+     - в партиях на 3+ игроков: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде. */
+  function firstTurnBonus(turn, who, playerCount = 4) {
+    if (turn !== 1 || who < 2) return 0;
+    if (playerCount === 2) return 2;
+    return Math.min(3, who - 1);
   }
 
   /* Количество стен: меньше на малых и средних сетках для простора манёвра и контуров */
@@ -243,10 +250,113 @@
     return { target, pathSet };
   }
 
+  /* ФАЗА 2 (Единый выбор одного клика ИИ для клиента и сервера):
+     Принимает адаптер state: { g, N, rel, stratKey, hasRelic, canAct, cost, findMaxBaseNeighbor }.
+     Благодаря одному коду одиночные и сетевые боты принимают абсолютно одинаковые решения. */
+  function chooseBotMove(state, who, left, plan = null, vis = null) {
+    const { g, N, rel, stratKey, hasRelic, canAct, cost, findMaxBaseNeighbor } = state;
+    const Q = S[stratKey] || S.uni;
+    let best = null, bs = -1e9;
+    let anyBaseThreatened = false;
+    for (let i = 0; i < g.length; i++) {
+      if (g[i].o === who && g[i].base && neighbors(i, N).some(k => g[k].o !== 0 && g[k].o !== who && (!vis || vis.has(k)))) {
+        anyBaseThreatened = true;
+        break;
+      }
+    }
+    for (let j = 0; j < g.length; j++) {
+      if (vis && !vis.has(j)) continue;
+      if (!canAct(j, who) || cost(j, who) > left) continue;
+      const t = g[j], nbs = neighbors(j, N);
+      let s;
+      if (t.o === who) {
+        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
+        if (t.base) {
+          if (t.lvl < MAXL) {
+            s = Q.up - t.lvl * 0.4 + adjSyn * 0.85 - (anyBaseThreatened ? 3.0 : 0) + Math.random() * 0.35;
+            if (s < 0.6) continue;
+          } else {
+            const adjEB = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
+            if (t.def >= Q.maxDef + 2 || (adjEB === 0 && t.def >= Q.calmDefCap + 2)) continue;
+            s = 1.6 + adjEB * Q.fw + adjSyn * 0.7 - t.def * 0.55 + Math.random() * 0.35;
+            if (s < Q.fth) continue;
+          }
+        } else if (findMaxBaseNeighbor(j, who) !== -1) {
+          // Постройка новой базы I ур. рядом с базой V ур. (V и защита целевой клетки сохраняются!)
+          s = Q.split + adjSyn * 3.8 + Math.min(2, t.def * 0.35) - (anyBaseThreatened ? 4.5 : 0) + Math.random() * 0.35;
+          if (s < Q.splitMin) continue;
+        } else if (t.tree && hasRelic(who, 'flask')) {
+          s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
+        } else {
+          // Лесопилку разрешено доводить до 10 защиты ради превращения в базу I
+          const cap = t.tree ? 10 : Q.maxDef;
+          if (t.def >= cap) continue;
+          if (t.tree && t.def >= 4) {
+            s = 3.2 + (t.def - 3) * 1.4 + adjSyn * 1.2 + Math.random() * 0.35;
+            if (s > bs) { bs = s; best = j; }
+            continue;
+          }
+          const adjE = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
+          const nearBase = nbs.some(k => g[k].base && g[k].o === who);
+          if (adjE === 0 && !((t.tree || nearBase) && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
+          const adjOpenBase = nearBase && nbs.some(k => g[k].o === who && g[k].base && neighbors(k, N).some(n => g[n].o === 0 && !g[n].wall));
+          const defPenalty = t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0);
+          const urgentDef = (adjE > 0 && (t.tree || nearBase)) ? (t.def < 2 ? 3.8 : t.def < 3 ? 2.0 : 0.6) : 0;
+          s = adjE * Q.fw - defPenalty + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0)
+            + urgentDef - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
+          if (s < Q.fth) continue;
+        }
+      } else {
+        // Готовый замкнутый контур всегда забирается бесплатно (0 Р)
+        const readyComp = !t.wall ? getEnclosedComponentAt(g, N, j, who) : [];
+        if (readyComp.length) {
+          let eb = 0;
+          for (const ci of readyComp) {
+            const ct = g[ci];
+            if (ct.base) eb += 18; if (ct.relic) eb += 16; if (ct.tree) eb += 8; if (ct.o !== 0) eb += 3;
+          }
+          s = 12 + readyComp.length * 6.5 + eb + Math.random() * 0.35;
+          if (s > bs) { bs = s; best = j; }
+          continue;
+        }
+        const isEnemy = t.o !== 0;
+        const anger = isEnemy ? Math.max(0, -rel[who][t.o]) : 0;
+        const canBreakNow = isEnemy && left >= 2 + t.def;
+        const nearOwnBase = nbs.some(k => g[k].o === who && g[k].base);
+        const freeN = nbs.filter(k => g[k].o === 0 && !g[k].wall).length;
+        const mineN = nbs.filter(k => g[k].o === who).length;
+        const fogAdj = vis ? nbs.some(k => !vis.has(k) && !g[k].wall) : false;
+        s = (isEnemy ? 2.2 + Q.atk : 2.1 + freeN * 0.45 + (fogAdj ? 1.1 : 0))
+          - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08)
+          + Math.random() * 0.4;
+        if (!isEnemy && !t.wall && mineN >= 1) s += simulateEnclosure(g, N, j, who);
+        if (t.tree && nearOwnBase) s += 4.2;
+        if (t.base) s += nbs.filter(k => g[k].base || g[k].tree).length * 2.2;
+        if (anger > 0) s += Math.min(24, anger * 0.9);
+        else if (isEnemy && rel[who][t.o] > 0) s -= rel[who][t.o] * 0.14;
+        if (!isEnemy && nearOwnBase) s += Q.closeRing;
+        if (isEnemy && nearOwnBase) {
+          const threatBases = nbs.filter(k => g[k].o === who && g[k].base);
+          const maxThreat = Math.max(...threatBases.map(k => 16 + g[k].lvl * 3 + neighbors(k, N).filter(x => g[x].base || g[x].tree).length * 2));
+          const stratW = Q.atk > 1 ? 0.95 : Q.atk < 0 ? 1.3 : 1.1;
+          s += Q.defBaseUrg + maxThreat * stratW * (canBreakNow ? 1.0 : 0.45);
+        }
+        if (plan) s += j === plan.target ? 4.8 : (plan.pathSet.has(j) ? 3.2 : 0);
+        if (t.base) s += Q.base + (!isEnemy ? 12 : canBreakNow ? 10 : 0);
+        if (t.relic) s += 12 + (!isEnemy ? 5 : 2);
+        if (t.tree) s += Q.tree + (canBreakNow ? 5.5 : 0);
+        if (t.wall) s += 4.2;
+        if (isEnemy && !canBreakNow) s -= 6;
+      }
+      if (s > bs) { bs = s; best = j; }
+    }
+    return best;
+  }
+
   return {
     ROM, MAXL, COLN, RELIC_KEYS, RELICS, S,
     firstTurnBonus, wallCountFor, encEdgeClasses,
     findEnclosedCells, getEnclosedComponentAt, isCellInEnclosed, simulateEnclosure,
-    makeAiPlan
+    makeAiPlan, chooseBotMove
   };
 });

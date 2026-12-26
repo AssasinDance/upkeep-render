@@ -649,26 +649,7 @@ let PC = 1;       // Индекс цвета, выбранного игроко�
    fth — минимальный порог оценки, при котором бот вообще решит укреплять клетку;
    calmDefCap — максимум защиты, который оборонительный бот может построить
                 на важной клетке (♣ или возле базы), даже если врагов рядом нет. */
-const S = {
-  aggro: {
-    cp: 0.5, up: 0.8, split: 4.0, splitMin: 1.2, atk: 2.2, base: 22, tree: 5,
-    fw: 0.8, fd: 1.1, ft: 2.2, fb: 2.0, fth: 0.8, calmDefCap: 1, maxDef: 4,
-    defBaseUrg: 5.5, defTreeUrg: 2.0, closeRing: 6.0,
-    d: 'агрессор (рвётся к базам и ♣)'
-  },
-  safe: {
-    cp: 1.6, up: 3.0, split: 6.2, splitMin: 1.5, atk: -1.5, base: 6.5, tree: 2.5,
-    fw: 2.2, fd: 0.55, ft: 6.5, fb: 6.0, fth: 0.05, calmDefCap: 3, maxDef: 7,
-    defBaseUrg: 9.5, defTreeUrg: 4.2, closeRing: 10.5,
-    d: 'осторожный (укрепляет ♣, окружение баз и бережёт ресурсы)'
-  },
-  uni: {
-    cp: 0.8, up: 5.2, split: 9.2, splitMin: 1.5, atk: 0, base: 13, tree: 2,
-    fw: 1.4, fd: 0.75, ft: 4.0, fb: 3.4, fth: 0.15, calmDefCap: 2, maxDef: 5,
-    defBaseUrg: 7.8, defTreeUrg: 3.0, closeRing: 8.8,
-    d: 'универсал (упор на экономику и развитие баз)'
-  }
-};
+const S = window.UpkeepShared.S;
 
 /* Пресеты скорости хода ботов (в миллисекундах).
    step  — пауза между отдельными кликами одного бота;
@@ -703,6 +684,7 @@ let logs = [];      // Последние записи журнала дейст
 let totalLogs = 0;  // Общий счётчик всех событий в текущей партии
 let activeRelicKeys = [];              // Реликвии, реально размещённые на текущей карте
 let totalRelics = 5;                   // Сколько реликвий нужно для победы на текущей карте
+let relicHold = { owner: 0, sinceTurn: 0 }; // Кто и с какого раунда удерживает весь набор
 let customNetConfig = null;            // Настройки слотов из лобби сетевой игры (если запущено оттуда)
 const MAX_LOGS = 80; // Лимит хранимых строк в журнале, чтобы DOM не разрастался
 
@@ -839,7 +821,7 @@ function apFor(who) {
 }
 /* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
 function firstTurnBonus(who) {
-  return window.UpkeepShared.firstTurnBonus(turn, who);
+  return window.UpkeepShared.firstTurnBonus(turn, who, PL);
 }
 
 /* Вычисляет множество клеток, видимых участнику who (туман войны):
@@ -1492,18 +1474,27 @@ function check() {
   // когда на карте 5×5 всего 1 реликвия, она работает как усиление, а не мгновенная победа)
   const relicWinner = totalRelics > 1 ? alive.find(o => countRelics(o) === totalRelics) : undefined;
   if (relicWinner) {
-    over = true;
-    const rWord = totalRelics === 1 ? 'реликвию' : (totalRelics < 5 ? 'реликвии' : 'реликвий');
-    const allWord = totalRelics === 1 ? 'единственную' : `все ${totalRelics}`;
-    const txt = relicWinner === 1
-      ? `Победа! Вы контролируете ${allWord} ${rWord}!`
-      : `Игра окончена: ${NAMES[relicWinner].toLowerCase()} захватил ${allWord} ${rWord}!`;
-    $('msg').textContent = txt;
-    addLog(relicWinner, txt);
-    recordScores();
-    playSfx(relicWinner === 1 ? 'win' : 'lose');
-    showEndModal(relicWinner === 1 ? 'Победа!' : 'Игра окончена', txt);
-    return over;
+    if (relicHold.owner !== relicWinner) {
+      relicHold = { owner: relicWinner, sinceTurn: turn };
+      const warn = relicWinner === 1
+        ? `Вы удерживаете все ${totalRelics} реликвии — победа через 1 полный раунд!`
+        : `${NAMES[relicWinner]} удерживает все ${totalRelics} реликвии — победа через 1 полный раунд!`;
+      $('msg').textContent = warn;
+      addLog(relicWinner, warn);
+    } else if (turn > relicHold.sinceTurn) {
+      over = true;
+      const txt = relicWinner === 1
+        ? `Победа! Вы удержали все ${totalRelics} реликвии целый раунд!`
+        : `Игра окончена: ${NAMES[relicWinner].toLowerCase()} удержал все ${totalRelics} реликвии целый раунд!`;
+      $('msg').textContent = txt;
+      addLog(relicWinner, txt);
+      recordScores();
+      playSfx(relicWinner === 1 ? 'win' : 'lose');
+      showEndModal(relicWinner === 1 ? 'Победа!' : 'Игра окончена', txt);
+      return over;
+    }
+  } else if (relicHold.owner) {
+    relicHold = { owner: 0, sinceTurn: 0 };
   }
 
   // Полное завершение партии: остался только один выживший или занято всё поле
@@ -2013,168 +2004,13 @@ function makeAiPlan(who, apTotal, vis) {
    Учитывает план хода (plan), область видимости (vis), стратегию (Q),
    отношения (rel), узкие проходы и правило связи территории. */
 function chooseAiMove(who, left, plan, vis) {
-  const Q = S[STR[who - 2]];
-  let best = null, bs = -1e9;
-
-  // Предрассчитываем агрегированные данные по боту один раз за шаг
-  let myBases = 0, anyBaseThreatened = false;
-  for (let i = 0; i < g.length; i++) {
-    const c = g[i];
-    if (c.o === who && c.base) {
-      myBases++;
-      if (!anyBaseThreatened && nb(i).some(k => g[k].o !== 0 && g[k].o !== who && (!vis || vis.has(k)))) {
-        anyBaseThreatened = true;
-      }
-    }
-  }
-
-  for (const j of g.keys()) {
-    if (vis && !vis.has(j)) continue;
-    if (!canAct(j, who) || cost(j, who) > left) continue;
-    const t = g[j];
-    const nbs = nb(j);
-    let free = 0, mine = 0, adjE = 0;
-    for (const k of nbs) {
-      if (vis && !vis.has(k)) continue;
-      const nt = g[k];
-      if (nt.o === who) mine++;
-      else if (nt.o === 0 && !nt.wall) free++;
-      else if (nt.o !== 0) adjE++;
-    }
-    let s;
-
-    if (t.o === who) {
-      // 1) Улучшение или укрепление своей базы (на V ур. — укрепляется как обычная клетка)
-      if (t.base) {
-        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
-        if (t.lvl < MAXL) {
-          s = Q.up - t.lvl * 0.4 + adjSyn * 0.85 - (anyBaseThreatened ? 3.0 : 0) + Math.random() * 0.35;
-          if (s > bs && s >= 0.6) { bs = s; best = j; }
-        } else {
-          const adjEB = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
-          if (t.def < Q.maxDef + 2 && !(adjEB === 0 && t.def >= Q.calmDefCap + 2)) {
-            s = 1.6 + adjEB * Q.fw + adjSyn * 0.7 - t.def * 0.55 + Math.random() * 0.35;
-            if (s > bs && s >= Q.fth) { bs = s; best = j; }
-          }
-        }
-        continue;
-      }
-
-      // 2) Постройка новой базы I ур. рядом с базой V ур. (5-й уровень НЕ сбрасывается!)
-      if (findMaxBaseNeighbor(j, who) !== -1) {
-        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
-        s = Q.split + adjSyn * 3.8 + Math.min(2, t.def * 0.35) - (anyBaseThreatened ? 4.5 : 0) + Math.random() * 0.35;
-        if (s > bs && s >= Q.splitMin) { bs = s; best = j; }
-        continue;
-      }
-
-      // 2б) Колба: превращение ♣ в базу I уровня
-      if (t.tree && hasRelic(who, 'flask')) {
-        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
-        s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
-        if (s > bs) { bs = s; best = j; }
-        continue;
-      }
-
-      // 3) Укрепление своей клетки (лесопилку можно довести до 10 защиты → База I)
-      const cap = t.tree ? 10 : Q.maxDef;
-      if (t.def >= cap) continue;
-      if (t.tree && t.def >= 4) {
-        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
-        s = 3.2 + (t.def - 3) * 1.4 + adjSyn * 1.2 + Math.random() * 0.35;
-        if (s > bs) { bs = s; best = j; }
-        continue;
-      }
-      const nearBase = nbs.some(k => g[k].base && g[k].o === who);
-      const ownBridgeRisk = adjE > 0 ? countDisconnectedIfRemoved(j, who) : 0;
-      const chokeVal = (!t.tree && !nearBase) ? chokepointValue(j, who) : 0;
-      const isKey = t.tree || nearBase || ownBridgeRisk > 0 || chokeVal > 0;
-      if (adjE === 0 && !(isKey && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
-
-      const defPenalty = t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0);
-      const urgentDef = (adjE > 0 && (t.tree || nearBase)) ? (t.def < 2 ? 3.8 : t.def < 3 ? 2.0 : 0.6) : 0;
-      const adjOpenBase = nearBase && nbs.some(
-        k => g[k].o === who && g[k].base && nb(k).some(n => g[n].o === 0 && !g[n].wall)
-      );
-      const openBasePenalty = (adjE === 0 && adjOpenBase) ? 5.0 : 0;
-      const calmBonus = (adjE === 0 && (t.tree || nearBase)) ? 1.4 : 0;
-      const chokeBonus = chokeVal > 0 ? chokeVal * (adjE > 0 ? 1.35 : 0.9) * (0.5 + Q.fw * 0.4) : 0;
-      const bridgeBonus = ownBridgeRisk > 0 ? Math.min(6, ownBridgeRisk * 1.1) * (0.4 + Q.fw * 0.6) : 0;
-
-      s = adjE * Q.fw - defPenalty + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0)
-        + urgentDef + calmBonus + chokeBonus + bridgeBonus - openBasePenalty + Math.random() * 0.35;
-      if (s < Q.fth) continue;
-    } else {
-      // 4) Захват пустой или атака/ослабление вражеской клетки
-      // Если клетка уже внутри готового контура — захватываем всю область за 1 Р!
-      const readyComp = !t.wall ? getEnclosedComponentAt(j, who) : [];
-      if (readyComp.length) {
-        let eb = 0;
-        for (const ci of readyComp) {
-          const ct = g[ci];
-          if (ct.base) eb += 18; if (ct.relic) eb += 16; if (ct.tree) eb += 8; if (ct.o !== 0) eb += 3;
-        }
-        s = 12 + readyComp.length * 6.5 + eb + Math.random() * 0.35;
-        if (s > bs) { bs = s; best = j; }
-        continue;
-      }
-      const isEnemy = t.o !== 0;
-      const anger = isEnemy ? Math.max(0, -rel[who][t.o]) : 0;
-      const effCp = isEnemy ? Math.max(0.22, Q.cp - anger * 0.08) : Q.cp;
-      const canBreakNow = isEnemy && left >= 2 + t.def;
-      const effDef = (canBreakNow && (t.tree || t.base)) ? t.def * 0.25 : t.def;
-      const nearOwnBase = nbs.some(k => g[k].o === who && g[k].base);
-      const nearOwnTree = nbs.some(k => g[k].o === who && g[k].tree);
-
-      const fogAdj = vis ? nbs.some(k => !vis.has(k) && !g[k].wall) : false;
-      const encloseScore = (!isEnemy && !t.wall && mine >= 1) ? simulateEnclosure(j, who) : 0;
-      const baseScore = (isEnemy ? 2.2 + Q.atk : 2.1) + free * 0.65 + (fogAdj ? 1.15 : 0) + mine * 0.2 + encloseScore - (isEnemy ? 1 + effDef : 1) * effCp;
-      const lookScore = lookaheadBonus(j, who, Q, vis);
-      // Бонус следования плану хода (Фаза 1): ведёт бота цепочкой шагов к цели
-      const planScore = plan ? (j === plan.target ? 4.8 : (plan.pathSet.has(j) ? 3.2 : 0)) : 0;
-      const diplomacyScore = anger > 0
-        ? Math.min(24, anger * 0.9)
-        : (isEnemy && rel[who][t.o] > 0 ? -rel[who][t.o] * 0.14 : 0);
-
-      let threatScore = 0;
-      if (isEnemy && nearOwnBase) {
-        // Прогноз следующего хода врага: потеря базы стоит гораздо дороже обычной лесопилки
-        const threatBases = nbs.filter(k => g[k].o === who && g[k].base);
-        const maxLoss = Math.max(...threatBases.map(k => 16 + g[k].lvl * 3 + nb(k).filter(x => g[x].base || g[x].tree).length * 2));
-        const stratW = Q.atk > 1 ? 0.95 : Q.atk < 0 ? 1.3 : 1.1;
-        threatScore = Q.defBaseUrg + maxLoss * stratW * (canBreakNow ? 1.0 : 0.45);
-      } else if (isEnemy && nearOwnTree) {
-        threatScore = Q.defTreeUrg;
-      } else if (!isEnemy && nearOwnBase) {
-        threatScore = Q.closeRing;
-      }
-
-      let valueScore = 0;
-      if (t.base) {
-        const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
-        valueScore += Q.base + adjSyn * 2.2 + (!isEnemy ? 12 : (canBreakNow ? 10 : 0));
-      }
-      if (t.relic) valueScore += 10 + (!isEnemy ? 5 : 2);
-      if (t.tree) valueScore += Q.tree + (nearOwnBase ? 4.2 : 0) + (canBreakNow ? 5.5 : 0);
-      if (t.wall) valueScore += 4.2; // Кирка: ломать стену бесплатно и получить +1 Р
-
-      let cutScore = 0;
-      if (isEnemy) {
-        const cutCount = countDisconnectedIfRemoved(j, t.o);
-        if (cutCount > 0) cutScore = Math.min(12, cutCount * (t.def === 0 ? 1.8 : 0.7));
-        if (!canBreakNow) cutScore -= 6;
-      }
-
-      s = baseScore + lookScore + planScore + diplomacyScore + threatScore + valueScore + cutScore + Math.random() * 0.45;
-    }
-
-    if (s > bs) { bs = s; best = j; }
-  }
-
-  return best;
+  return window.UpkeepShared.chooseBotMove({
+    g, N, rel,
+    stratKey: STR[who - 2] || 'uni',
+    hasRelic, canAct, cost, findMaxBaseNeighbor
+  }, who, left, plan, vis);
 }
 
-/* Выполняет полный ход одного бота who и по завершении вызывает done(). */
 function aiTurn(who, done) {
   const id = gid;
   let left = apFor(who) + firstTurnBonus(who);

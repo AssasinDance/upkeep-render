@@ -15,6 +15,7 @@
    ============================================================================ */
 
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,6 +26,7 @@ import { WebSocketServer } from 'ws';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SHARED_JS = fs.readFileSync(path.join(PUBLIC_DIR, 'shared.js'), 'utf8');
+const SHARED_JS_GZ = zlib.gzipSync(Buffer.from(SHARED_JS, 'utf8'));
 const _sharedCtx = vm.createContext({ Math, Array, Object, Set, Map, Uint8Array });
 vm.runInContext(SHARED_JS, _sharedCtx);
 const Shared = _sharedCtx.UpkeepShared;
@@ -67,7 +69,7 @@ class UpkeepRoom {
   }
 
   stopBotTimer() {
-    if (this.botTimer) { clearTimeout(this.botTimer); this.botTimer = null; }
+    if (this.botTimer) { clearTimeout(this.botTimer); clearImmediate(this.botTimer); this.botTimer = null; }
   }
 
   /* --- Утилиты сетки --- */
@@ -136,7 +138,7 @@ class UpkeepRoom {
   }
   /* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
   firstTurnBonus(who) {
-    return Shared.firstTurnBonus(this.turn, who);
+    return Shared.firstTurnBonus(this.turn, who, this.slots.length);
   }
   aliveOwners() {
     const res = [];
@@ -379,6 +381,7 @@ class UpkeepRoom {
     this.started = true;
     this.over = false;
     this.winner = 0;
+    this.relicHold = { owner: 0, sinceTurn: 0 };
     this.turn = 1;
     this.activeOwner = 1;
     this.ap = this.apFor(1);
@@ -463,10 +466,19 @@ class UpkeepRoom {
     if (this.totalRelics > 1) {
       const rw = alive.find(o => this.countRelics(o) === this.totalRelics);
       if (rw) {
-        this.over = true; this.winner = rw;
-        this.lastMsg = `${COLN[this.slots[rw - 1].color]} победил, собрав все ${this.totalRelics} реликвии!`;
-        this.addLog(rw, this.lastMsg); this.recordScores();
-        return true;
+        if (!this.relicHold || this.relicHold.owner !== rw) {
+          this.relicHold = { owner: rw, sinceTurn: this.turn };
+          const warn = `${COLN[this.slots[rw - 1].color]} удерживает все ${this.totalRelics} реликвии — победа через 1 полный раунд!`;
+          this.lastMsg = warn;
+          this.addLog(rw, warn);
+        } else if (this.turn > this.relicHold.sinceTurn) {
+          this.over = true; this.winner = rw;
+          this.lastMsg = `${COLN[this.slots[rw - 1].color]} победил, удержав все ${this.totalRelics} реликвии целый раунд!`;
+          this.addLog(rw, this.lastMsg); this.recordScores();
+          return true;
+        }
+      } else if (this.relicHold && this.relicHold.owner) {
+        this.relicHold = { owner: 0, sinceTurn: 0 };
       }
     }
     if (alive.length === 1) {
@@ -502,7 +514,7 @@ class UpkeepRoom {
       if (this.cnt(next) > 0) break;
     }
     this.activeOwner = next;
-    this.ap = this.apFor(next);
+    this.ap = this.apFor(next) + this.firstTurnBonus(next);
     // Сбрасываем выделение последней клетки при передаче хода живому игроку
     if (this.slots[next - 1].role !== 'bot') this.lastIdx = -1;
     this.lastMsg = `Ход: ${COLN[this.slots[next - 1].color]}`;
@@ -519,99 +531,17 @@ class UpkeepRoom {
   }
 
   pickBotMove(who, left, plan = null) {
-    const Q = S[this.strats[who] || 'uni'];
     const vis = this.getVisibleSet(who);
-    let best = null, bs = -1e9;
-    for (let j = 0; j < this.g.length; j++) {
-      if (vis && !vis.has(j)) continue;
-      if (!this.canAct(j, who) || this.cost(j, who) > left) continue;
-      const t = this.g[j], nbs = this.nb(j);
-      let s;
-      if (t.o === who) {
-        const adjSyn = nbs.filter(k => this.g[k].base || this.g[k].tree).length;
-        const baseThreat = this.g.some((c, ci) => c.o === who && c.base && this.nb(ci).some(k => this.g[k].o !== 0 && this.g[k].o !== who && (!vis || vis.has(k))));
-        if (t.base) {
-          if (t.lvl < MAXL) { s = Q.up - t.lvl * 0.4 + adjSyn * 0.85 - (baseThreat ? 3.0 : 0) + Math.random() * 0.35; if (s < 0.6) continue; }
-          else {
-            // Укрепление базы V уровня (особенно при соседстве с врагом)
-            const adjEB = nbs.filter(k => this.g[k].o !== 0 && this.g[k].o !== who).length;
-            if (t.def >= Q.maxDef + 2 || (adjEB === 0 && t.def >= Q.calmDefCap + 2)) continue;
-            s = 1.6 + adjEB * Q.fw + adjSyn * 0.7 - t.def * 0.55 + Math.random() * 0.35;
-            if (s < Q.fth) continue;
-          }
-        } else if (this.findMaxBaseNeighbor(j, who) !== -1) {
-          // Деление базы V уровня БЕЗ сброса уровня и С сохранением защиты целевой клетки!
-          s = Q.split + adjSyn * 3.8 + Math.min(2, t.def * 0.35) - (baseThreat ? 4.5 : 0) + Math.random() * 0.35;
-          if (s < Q.splitMin) continue;
-        } else if (t.tree && this.hasRelic(who, 'flask')) {
-          s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
-        } else {
-          // Для лесопилки разрешаем доходить до 10 защиты ради превращения в базу I
-          const cap = t.tree ? 10 : Q.maxDef;
-          if (t.def >= cap) continue;
-          if (t.tree && t.def >= 4) {
-            s = 3.2 + (t.def - 3) * 1.4 + adjSyn * 1.2 + Math.random() * 0.35;
-            if (s > bs) { bs = s; best = j; }
-            continue;
-          }
-          const adjE = nbs.filter(k => this.g[k].o !== 0 && this.g[k].o !== who).length;
-          const nearBase = nbs.some(k => this.g[k].base && this.g[k].o === who);
-          if (adjE === 0 && !((t.tree || nearBase) && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
-          const adjOpenBase = nearBase && nbs.some(k => this.g[k].o === who && this.g[k].base && this.nb(k).some(n => this.g[n].o === 0 && !this.g[n].wall));
-          s = adjE * Q.fw - (t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0)) + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0) - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
-          if (s < Q.fth) continue;
-        }
-      } else {
-        const isEnemy = t.o !== 0;
-        const anger = isEnemy ? Math.max(0, -this.rel[who][t.o]) : 0;
-        const canBreakNow = isEnemy && left >= 2 + t.def;
-        const nearOwnBase = nbs.some(k => this.g[k].o === who && this.g[k].base);
-        const freeN = nbs.filter(k => this.g[k].o === 0 && !this.g[k].wall).length;
-        const mineN = nbs.filter(k => this.g[k].o === who).length;
-        const fogAdj = vis ? nbs.some(k => !vis.has(k) && !this.g[k].wall) : false;
-        s = (isEnemy ? 2.2 + Q.atk : 2.1 + freeN * 0.45 + (fogAdj ? 1.1 : 0)) - (isEnemy ? 1 + (canBreakNow && (t.tree || t.base) ? t.def * 0.25 : t.def) : 1) * Math.max(0.22, Q.cp - anger * 0.08) + Math.random() * 0.45;
-        // Если клетка уже внутри готового контура — бесплатно забираем всю область (0 Р)!
-        const readyComp = !t.wall ? this.getEnclosedComponentAt(j, who) : [];
-        if (readyComp.length) {
-          let eb = 0;
-          for (const ci of readyComp) {
-            const ct = this.g[ci];
-            if (ct.base) eb += 18; if (ct.relic) eb += 16; if (ct.tree) eb += 8; if (ct.o !== 0) eb += 3;
-          }
-          s = 12 + readyComp.length * 6.5 + eb + Math.random() * 0.35;
-          if (s > bs) { bs = s; best = j; }
-          continue;
-        }
-        // Бонус за шаг, который создаёт новый готовый контур
-        if (!isEnemy && !t.wall && mineN >= 1) s += this.simulateEnclosure(j, who);
-        // Бонус синергии: дерево ♣ рядом со своей базой даёт сразу +2 Р/ход
-        if (t.tree && nearOwnBase) s += 4.2;
-        if (t.base) {
-          const adjSyn = nbs.filter(k => this.g[k].base || this.g[k].tree).length;
-          s += adjSyn * 2.2;
-        }
-        if (anger > 0) s += Math.min(24, anger * 0.9);
-        else if (isEnemy && this.rel[who][t.o] > 0) s -= this.rel[who][t.o] * 0.14;
-        if (!isEnemy && nearOwnBase) s += Q.closeRing;
-        // Прогноз следующего хода соперника: если вражеская клетка стоит вплотную к нашей базе,
-        // враг сможет забрать её в свой ход — резко повышаем приоритет её нейтрализации!
-        if (isEnemy && nearOwnBase) {
-          const threatBases = nbs.filter(k => this.g[k].o === who && this.g[k].base);
-          const maxThreat = Math.max(...threatBases.map(k => 16 + this.g[k].lvl * 3 + this.nb(k).filter(x => this.g[x].base || this.g[x].tree).length * 2));
-          const stratW = Q.atk > 1 ? 0.95 : Q.atk < 0 ? 1.3 : 1.1;
-          s += Q.defBaseUrg + maxThreat * stratW * (canBreakNow ? 1.0 : 0.45);
-        }
-        // Бонус следования плану хода по Дейкстре (общий с одиночным клиентом makeAiPlan)
-        if (plan) s += j === plan.target ? 4.8 : (plan.pathSet.has(j) ? 3.2 : 0);
-        if (t.base) s += Q.base + (!isEnemy ? 12 : canBreakNow ? 10 : 0);
-        if (t.relic) s += 12 + (!isEnemy ? 5 : 2);
-        if (t.tree) s += Q.tree + (canBreakNow ? 5.5 : 0);
-        if (t.wall) s += 4.2;
-        if (isEnemy && !canBreakNow) s -= 6;
-      }
-      if (s > bs) { bs = s; best = j; }
-    }
-    return best;
+    return Shared.chooseBotMove({
+      g: this.g,
+      N: this.N,
+      rel: this.rel,
+      stratKey: this.strats[who] || 'uni',
+      hasRelic: (w, k) => this.hasRelic(w, k),
+      canAct: (i, w) => this.canAct(i, w),
+      cost: (i, w) => this.cost(i, w),
+      findMaxBaseNeighbor: (i, w) => this.findMaxBaseNeighbor(i, w)
+    }, who, left, plan, vis);
   }
 
   /* Асинхронный запуск ходов ботов с учётом скорости хоста (1× / 3× / Мгнов.) */
@@ -624,15 +554,27 @@ class UpkeepRoom {
     const delay = speeds[this.spdIdx] ?? 220;
 
     if (delay === 0) {
-      // Мгновенный режим
+      // Мгновенный режим: отдаём управление через setImmediate между ходами ботов,
+      // чтобы большие поля (16×16) не блокировали другие комнаты.
       let guard = 0;
-      while (!this.over && this.slots[this.activeOwner - 1].role === 'bot' && guard++ < 40) {
-        this.runBotTurnInstant(this.activeOwner);
-        if (this.over) break;
-        this.stepNextOwner();
-      }
-      if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
-      this.broadcastState();
+      const stepInstant = () => {
+        if (this.matchId !== mid || this.over || !this.started) return;
+        if (this.slots[this.activeOwner - 1].role === 'bot' && guard++ < 40) {
+          this.runBotTurnInstant(this.activeOwner);
+          if (!this.over) this.stepNextOwner();
+          this.broadcastState();
+          if (!this.over && this.slots[this.activeOwner - 1].role === 'bot' && guard < 40) {
+            this.botTimer = setImmediate(stepInstant);
+          } else if (this.slots[this.activeOwner - 1].role !== 'bot') {
+            this.lastIdx = -1;
+            this.broadcastState();
+          }
+          return;
+        }
+        if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
+        this.broadcastState();
+      };
+      this.botTimer = setImmediate(stepInstant);
       return;
     }
 
@@ -1006,6 +948,7 @@ class UpkeepRoom {
    (и /ws/<ROOM_CODE>). Пустые комнаты очищаются через 10 минут.
    ============================================================================ */
 const INDEX_HTML = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'));
+const INDEX_HTML_GZ = zlib.gzipSync(INDEX_HTML);
 const PORT = Number(process.env.PORT) || 3000;
 
 /* Хранилище активных комнат: roomId -> { game: UpkeepRoom, conns: Set, emptyAt: number|null } */
@@ -1043,14 +986,23 @@ const server = http.createServer((req, res) => {
     res.end('ok');
     return;
   }
+  const acceptGz = String(req.headers['accept-encoding'] || '').includes('gzip');
   if (url === '/shared.js') {
-    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-    res.end(SHARED_JS);
+    res.writeHead(200, {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Vary': 'Accept-Encoding',
+      ...(acceptGz ? { 'Content-Encoding': 'gzip' } : {})
+    });
+    res.end(acceptGz ? SHARED_JS_GZ : SHARED_JS);
     return;
   }
-  // Для всех обычных запросов отдаём клиент игры
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(INDEX_HTML);
+  // Для всех обычных запросов отдаём клиент игры (с gzip-сжатием ~48 КБ вместо ~170 КБ)
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Vary': 'Accept-Encoding',
+    ...(acceptGz ? { 'Content-Encoding': 'gzip' } : {})
+  });
+  res.end(acceptGz ? INDEX_HTML_GZ : INDEX_HTML);
 });
 
 const wss = new WebSocketServer({ server });
