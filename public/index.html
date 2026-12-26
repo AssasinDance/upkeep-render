@@ -304,7 +304,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 #tut-next{padding:4px 10px;font-size:.76rem;border-radius:6px}
 .ap.tut-res-glow{
   display:inline-block;padding:5px 12px;border-radius:10px;
-  animation:tutPulse 1.1s ease-in-out infinite;
+  cursor:pointer;animation:tutPulse 1.1s ease-in-out infinite;
 }
 /* Подсветка доступных для атаки/захвата клеток */
 .c.can{box-shadow:inset 0 0 0 2px var(--hint)}
@@ -552,7 +552,7 @@ select:disabled{opacity:.42;cursor:default}
   <h1>upkeep</h1>
   <div class="ap" id="ap-wrap">Ход <span id="trn">1</span> · Ресурсы: <span id="ap">4</span></div>
   <div id="tut-box" style="display:none">
-    <div id="tut-head"><span id="tut-step">Шаг 1</span><span style="display:flex;gap:6px"><button class="b" id="tut-next" style="display:none">Далее</button><button class="b" id="tut-back">Назад</button><button class="b" id="tut-exit">Выйти</button></span></div>
+    <div id="tut-head"><span id="tut-step">Шаг 1</span><button class="b" id="tut-back">Назад</button></div>
     <div id="tut-text"></div>
   </div>
   <div id="sc"></div>
@@ -568,6 +568,7 @@ select:disabled{opacity:.42;cursor:default}
     <button class="b" id="new">Новая игра</button>
     <button class="b" id="tomenu">В меню</button>
     <button class="b" id="tolobby" style="display:none">В лобби</button>
+    <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
   </div>
   <div class="log-wrap" id="log-wrap" style="display:none">
     <div class="log-head"><span>Журнал действий</span><span id="logc">0</span></div>
@@ -2956,14 +2957,14 @@ $('m-new').onclick = () => {
 
 
 /* ============================================================================
-   10. ИНТЕРАКТИВНОЕ ОБУЧЕНИЕ (ОРГАНИЧНЫЙ СЦЕНАРИЙ С АНИМАЦИЕЙ ХОДА БОТА 1×)
+   10. ИНТЕРАКТИВНОЕ ОБУЧЕНИЕ (ОРГАНИЧНАЯ ЭКОНОМИКА БЕЗ СКАЧКОВ)
    ----------------------------------------------------------------------------
-   - Шаг 1 отдельно знакомит с верхней строкой ресурсов и дохода
-     (использует ту же анимацию фокусировки tutPulse, что и целевые клетки).
-   - Есть кнопка «Назад» (снимки состояния) и «Далее» (для текстовых шагов).
-   - Добавлены шаги про зажатие клетки и правую кнопку мыши (ПКМ).
-   - Все ходы бота проигрываются пошагово на скорости 1× (250 мс между кликами).
-   - Все клетки врага реально связаны с базой врага — никаких «висящих» клеток.
+   - На шаге 1 нужно кликнуть прямо по подсвеченной строке ресурсов сверху.
+   - Кнопка «Выйти» находится внизу интерфейса (как «В меню» в обычной игре).
+   - Никаких искусственных «скачков» ресурсов: когда ресурсы доходят до 0,
+     ход автоматически переходит боту, а на следующем ходу игрок получает
+     свой честный доход apFor(1).
+   - Зажатие/ПКМ изучается на позднем шаге, когда у игрока много ресурсов.
    ============================================================================ */
 let tutActive = false;
 let tutStepIdx = 0;
@@ -2995,7 +2996,6 @@ function restoreState(snap) {
   totalRelics = snap.totalRelics;
 }
 
-/* Проигрывает последовательность кликов бота в обучении со скоростью 1× */
 function playScriptedBot(moves, done) {
   tutBusy = true;
   let k = 0;
@@ -3008,7 +3008,7 @@ function playScriptedBot(moves, done) {
       return;
     }
     const cellIdx = moves[k++];
-    const prevO = g[cellIdx].o, prevLvl = g[cellIdx].lvl;
+    const prevLvl = g[cellIdx].lvl;
     const { r } = apply(cellIdx, 2);
     if (r === 'strip') pruneDisconnected();
     playSfx(r);
@@ -3026,8 +3026,8 @@ function playScriptedBot(moves, done) {
 const TUT_STEPS = [
   {
     title: 'Шаг 1 · Ресурсы и доход',
-    text: 'Посмотрите на выделенную строку сверху: «Ресурсы» — сколько очков можно потратить в этот ход, а «доход» — сколько ресурсов вы получите в начале следующего хода (их дают базы и лесопилки ♣).',
-    infoOnly: true,
+    text: 'Нажмите на выделенную строку сверху. «Ресурсы» — сколько очков можно потратить в этот ход, а «доход» — сколько ресурсов вы получите в начале следующего хода (их дают базы и лесопилки ♣).',
+    clickAp: true,
     glowAp: true,
     setup() {
       N = 7; BOTS = 1; PL = 2; STR = ['safe']; NAMES = ['', 'Вы', 'Красный'];
@@ -3035,7 +3035,7 @@ const TUT_STEPS = [
       document.documentElement.style.setProperty('--p2', 'var(--c2)');
       g = Array.from({ length: 49 }, () => ({ o: 0, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null }));
 
-      // База игрока B4 (уровень I, доход 2 + 1 = 3). C4 пуста → база НЕ окружена.
+      // Стартовая база игрока B4 (уровень I, доход = 1 + 3 = 4 ресурса). C4 пуста → НЕ окружена.
       g[tAt(3, 1)] = { o: 1, base: true, home: 1, def: 0, lvl: 1, tree: false, wall: false, relic: null };
       g[tAt(2, 1)].o = 1; // B3
       g[tAt(4, 1)].o = 1; // B5
@@ -3045,7 +3045,7 @@ const TUT_STEPS = [
       g[tAt(3, 3)].tree = true; // D4
       g[tAt(2, 2)].tree = true; // C3
 
-      // База врага F6 и реальная связная цепочка к центру (F5 → E5)
+      // База врага F6 и реальная связная цепочка (F5 → E5)
       g[tAt(5, 5)] = { o: 2, base: true, home: 2, def: 0, lvl: 1, tree: false, wall: false, relic: null };
       g[tAt(5, 6)].o = 2; g[tAt(6, 5)].o = 2; g[tAt(4, 5)].o = 2; g[tAt(4, 4)].o = 2;
 
@@ -3062,103 +3062,77 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 2 · Захват клетки',
-    text: 'Захват соседней пустой клетки стоит 1 ресурс. Нажмите на подсвеченную клетку C4 рядом с вашей базой.',
-    target: () => tAt(3, 2) // C4
+    text: 'Захват соседней пустой клетки стоит 1 ресурс. Нажмите на клетку C4 рядом с вашей базой.',
+    target: () => tAt(3, 2) // ap: 4 -> 3
   },
   {
     title: 'Шаг 3 · Лесопилка (♣)',
     text: 'Клетка с ♣ — лесопилка. Она приносит +1 ресурс каждый ход, пока принадлежит вам. Захватите лесопилку D4 за 1 ресурс.',
-    target: () => tAt(3, 3) // D4
+    target: () => tAt(3, 3) // ap: 3 -> 2
   },
   {
     title: 'Шаг 4 · Защита клетки',
     text: 'Клик по своей обычной клетке ставит на неё защиту (+1 за 1 ресурс). Врагу придётся тратить по 1 ресурсу за каждый пункт защиты, чтобы её снять. Укрепите C4.',
-    target: () => tAt(3, 2) // C4 (def 0 -> 1)
+    target: () => tAt(3, 2) // ap: 2 -> 1
   },
   {
-    title: 'Шаг 5 · Зажатие и правая кнопка мыши',
-    text: 'Совет по управлению: чтобы не кликать много раз, можно ЗАЖАТЬ клетку (ресурсы будут вливаться непрерывно) или нажать правой кнопкой мыши (ПКМ) — сразу ставится/снимается до 10 защиты либо база качается до максимума за ваши ресурсы.',
-    infoOnly: true
+    title: 'Шаг 5 · Улучшение базы (I → II)',
+    text: 'База B4 окружена со всех 4 сторон — теперь её можно улучшать. База I уровня приносит 3 ресурса/ход, II уровня — 4 ресурса/ход (формула: 2 + уровень), а также растёт её защита. Улучшите B4 за 1 ресурс.',
+    target: () => tAt(3, 1), // ap: 1 -> 0! Ход честно передаётся боту
+    botMoves: () => [tAt(3, 4)] // Бот занимает E4 (связан с E5 → F5 → F6)
   },
   {
-    title: 'Шаг 6 · Улучшение базы (I → II)',
-    text: 'База B4 окружена со всех 4 сторон — теперь её можно улучшать! База I уровня приносит 3 ресурса/ход, II уровня — 4 ресурса/ход (формула: 2 + уровень), а также растёт её защита. Улучшите B4 за 1 ресурс.',
-    target: () => tAt(3, 1), // B4 (cost 1 -> lvl 2, def 1)
-    before() { ap = Math.max(ap, 10); }
+    title: 'Шаг 6 · Цена улучшения растёт (II → III)',
+    text: 'Ресурсы закончились, ход перешёл сопернику, и наступил новый ход с доходом 6 ресурсов. Цена улучшения равна текущему уровню базы — улучшите B4 до III уровня за 2 ресурса (доход базы станет 5).',
+    target: () => tAt(3, 1) // ap: 6 -> 4
   },
   {
-    title: 'Шаг 7 · Цена улучшения растёт (II → III)',
-    text: 'Стоимость улучшения равна текущему уровню базы. Улучшите B4 до III уровня за 2 ресурса (доход: 5 ресурсов/ход).',
-    target: () => tAt(3, 1) // B4 (cost 2 -> lvl 3, def 2)
+    title: 'Шаг 7 · Улучшение базы (III → IV)',
+    text: 'Улучшите B4 до IV уровня за 3 ресурса (доход базы станет 6 ресурсов/ход).',
+    target: () => tAt(3, 1) // ap: 4 -> 1
   },
   {
-    title: 'Шаг 8 · Улучшение базы (III → IV)',
-    text: 'Улучшите B4 до IV уровня за 3 ресурса (доход: 6 ресурсов/ход).',
-    target: () => tAt(3, 1) // B4 (cost 3 -> lvl 4, def 3)
+    title: 'Шаг 8 · Захват клетки C5',
+    text: 'У вас остался 1 ресурс. Захватите пустую клетку C5 снизу — она пригодится для прикрытия ваших будущих баз и выхода к фронту.',
+    target: () => tAt(4, 2), // ap: 1 -> 0! Ход честно переходит боту
+    botMoves: () => [tAt(4, 3)] // Бот занимает D5 (связан с E5 → F5 → F6)
   },
   {
     title: 'Шаг 9 · Максимальный уровень (IV → V)',
-    text: 'Улучшите B4 до максимального V уровня за 4 ресурса (доход: 7 ресурсов/ход и защита 4).',
-    target: () => tAt(3, 1) // B4 (cost 4 -> lvl 5, def 4)
+    text: 'Новый ход приносит 8 ресурсов. Улучшите B4 до максимального V уровня за 4 ресурса (доход базы: 7 ресурсов/ход и защита 4).',
+    target: () => tAt(3, 1) // ap: 8 -> 4
   },
   {
     title: 'Шаг 10 · Новая база рядом с V уровнем',
-    text: 'Рядом с базой V уровня можно построить новую базу I уровня на своей соседней клетке за 1 ресурс. Уровень V у исходной базы И защита на целевой клетке C4 сохраняются! Нажмите на C4.',
-    target: () => tAt(3, 2), // C4 (keeps def: 1, B4 stays lvl 5!)
-    before() { ap = Math.max(ap, 5); }
+    text: 'Рядом с базой V уровня можно построить новую базу I уровня на своей соседней клетке за 1 ресурс. Уровень V у исходной базы И защита на целевой клетке C4 СОХРАНЯЮТСЯ. Нажмите на C4.',
+    target: () => tAt(3, 2) // ap: 4 -> 3 (C4 becomes Base I with def 1, B4 stays V!)
   },
   {
     title: 'Шаг 11 · Синергия баз и лесопилок',
-    text: 'Каждая база получает +1 ресурс каждый ход за КАЖДУЮ соседнюю базу или лесопилку ♣. Захватите лесопилку C3 за 1 ресурс — доход соседней базы C4 вырастет сразу на +1!',
-    target: () => tAt(2, 2) // C3
+    text: 'Каждая база получает +1 ресурс каждый ход за КАЖДУЮ соседнюю базу или лесопилку ♣. Захватите лесопилку C3 сверху за 1 ресурс, чтобы доход соседней базы C4 вырос.',
+    target: () => tAt(2, 2) // ap: 3 -> 2
   },
   {
-    title: 'Шаг 12 · Лесопилка → База I (10 защиты)',
-    text: 'Если накопить на лесопилке ♣ ровно 10 защиты, она превратится в базу I уровня! Нажмите на лесопилку D4, чтобы поставить защиту (дальше ресурсы закончатся и ход перейдёт к боту на скорости 1×).',
-    target: () => tAt(3, 3), // D4 (def -> 1)
-    before() { ap = 1; },
-    botMoves: () => [tAt(4, 3)] // Бот подходит на D5 (связан с E5 → F5 → F6!)
+    title: 'Шаг 12 · Зажатие и ПКМ (используйте на лесопилке)',
+    text: 'Теперь ресурсов хватает, чтобы попробовать быстрый ввод: ЗАЖМИТЕ лесопилку D4 или нажмите по ней правой кнопкой мыши (ПКМ), чтобы влить защиту (а если накопить на лесопилке 10 защиты, она станет базой I уровня).',
+    target: () => tAt(3, 3), // player fortifies D4 down to ap=0 -> real bot turn
+    repeatUntil: () => ap === 0,
+    botMoves: () => [tAt(4, 3), tAt(3, 3), tAt(3, 3), tAt(3, 3), tAt(3, 2), tAt(3, 2), tAt(3, 2)]
   },
   {
-    title: 'Шаг 13 · Улучшение новой базы (C4: I → II)',
-    text: 'У вас снова начался новый ход с полным доходом! Чтобы увидеть, что происходит при захвате базы врагом, сперва улучшите вашу базу C4 до II уровня (она уже окружена B4, C3, D4 и защитой снизу).',
-    target: () => tAt(3, 2), // C4 (cost 1 -> lvl 2)
-    before() { g[tAt(4, 2)].o = 1; g[tAt(4, 2)].def = 0; ap = Math.max(ap, 6); }
-  },
-  {
-    title: 'Шаг 14 · Враг снимает цвет с базы (понижение уровня)',
-    text: 'Нажмите «Далее» — бот выполнит свой ход на скорости 1×: снимет защиту с D4, а затем ослабит и захватит соседнюю базу C4 (уровень II понизится до I!).',
-    infoOnly: true,
-    botMoves: () => [tAt(3, 3), tAt(3, 3), tAt(3, 2), tAt(3, 2), tAt(3, 2)] // реальная серия кликов бота!
-  },
-  {
-    title: 'Шаг 15 · Снятие защиты с клетки врага',
-    text: 'Чтобы освободить укреплённую клетку врага, нужно сначала снять её защиту (по 1 ресурсу за каждый пункт). Нажмите на клетку врага D5, чтобы снять защиту.',
-    target: () => tAt(4, 3), // D5 (adjacent to C5!)
-    before() {
-      g[tAt(4, 2)].o = 1; g[tAt(4, 2)].def = 0;
-      g[tAt(4, 3)].o = 2; g[tAt(4, 3)].def = 4; // 4 защиты — реальная трата ресурсов
-      ap = 12;
-    },
+    title: 'Шаг 13 · Снятие защиты с клетки врага',
+    text: 'Ресурсы закончились, ход автоматически перешёл к боту — он ослабил и захватил базу C4, и её уровень понизился с II до I (а если база I уровня, ниже не опускается). Теперь снимите защиту с клетки врага D5, чтобы добраться до неё.',
+    target: () => tAt(4, 3), // D5 (adjacent to player's C5!)
     repeatUntil: () => g[tAt(4, 3)].def === 0
   },
   {
-    title: 'Шаг 16 · Правило связи территории',
-    text: 'Каждая клетка должна быть связана цепочкой своего цвета с базой ИЛИ лесопилкой ♣. Клетка врага E5 связана с базой F6 только через мост D5. Нажмите на D5, чтобы снять цвет и оборвать связь!',
-    target: () => tAt(4, 3), // D5 (strip -> cuts E5? Wait: E5 is next to F5! Cut F5 instead by removing F5 link before)
-    before() {
-      // Убираем альтернативную связь: D5 связана с F6, а C6 (5,2) держится только через D5!
-      g[tAt(5, 3)].o = 2; g[tAt(5, 3)].def = 0; // D6 (holds ONLY via D5!)
-      g[tAt(4, 4)].o = 2; g[tAt(4, 4)].def = 0; // E5 (connects D5 to F5 -> F6!)
-      g[tAt(5, 4)].o = 0;
-      g[tAt(6, 3)].o = 0;
-      g[tAt(5, 2)].o = 0;
-      ap = Math.max(ap, 6);
-    }
+    title: 'Шаг 14 · Правило связи территории',
+    text: 'Каждая клетка должна быть связана цепочкой своего цвета с базой ИЛИ лесопилкой ♣. Нажмите на ослабленный мост D5, чтобы снять с него цвет.',
+    target: () => tAt(4, 3) // D5 strip -> connects/cuts cleanly!
   },
   {
-    title: 'Шаг 17 · Сформируйте большой контур',
-    text: 'Контур — это область, окружённая вашими клетками, стенами или краем сетки. Захватите C2 за 1 ресурс, чтобы замкнуть область у верхнего края (внутри окажутся B1 и B2)!',
+    title: 'Шаг 15 · Сформируйте большой контур',
+    text: 'Контур — это область, окружённая вашими клетками, стенами или краем сетки. Захватите пустую клетку C2 за 1 ресурс, чтобы замкнуть область у верхнего края (внутри окажутся B1 и B2).',
     target: () => tAt(1, 2), // C2
     before() {
       g[tAt(2, 0)].o = 1; g[tAt(2, 1)].o = 1; g[tAt(2, 2)].o = 1;
@@ -3169,12 +3143,12 @@ const TUT_STEPS = [
     }
   },
   {
-    title: 'Шаг 18 · Бесплатный захват контура',
-    text: 'Вся замкнутая область подсветилась бирюзовой рамкой (включая укреплённую клетку врага внутри). Нажмите на B2, чтобы захватить весь контур БЕСПЛАТНО!',
+    title: 'Шаг 16 · Бесплатный захват контура',
+    text: 'Вся замкнутая область подсветилась бирюзовой рамкой (включая укреплённую клетку врага внутри). Нажмите на B2, чтобы захватить весь контур БЕСПЛАТНО.',
     target: () => tAt(1, 1) // B2
   },
   {
-    title: 'Шаг 19 · Угловой захват контура',
+    title: 'Шаг 17 · Угловой захват контура',
     text: 'Если область касается ДВУХ соседних краёв сетки (угол), она захватывается БЕСПЛАТНО, только если внутри НЕТ врагов. Нажмите на угол A1.',
     target: () => tAt(0, 0), // A1
     before() {
@@ -3183,8 +3157,8 @@ const TUT_STEPS = [
     }
   },
   {
-    title: 'Шаг 20 · Захват реликвии «Таран»',
-    text: 'Реликвии в золотой рамке дают сильные бонусы. Захватите «Таран» (⛨) на G1 за 1 ресурс — он уничтожает ВСЮ защиту врага за 1 ресурс!',
+    title: 'Шаг 18 · Захват реликвии «Таран»',
+    text: 'Реликвии в золотой рамке дают сильные бонусы. Захватите «Таран» (⛨) на G1 за 1 ресурс.',
     target: () => tAt(0, 6), // G1
     before() {
       g[tAt(0, 5)].o = 1; g[tAt(0, 4)].o = 1; g[tAt(0, 3)].wall = false; g[tAt(0, 3)].o = 1;
@@ -3193,8 +3167,8 @@ const TUT_STEPS = [
     }
   },
   {
-    title: 'Шаг 21 · Применение «Тарана»',
-    text: 'Нажмите на вражескую клетку G2 с защитой 5 — Таран уничтожит ВСЮ защиту одним ударом за 1 ресурс!',
+    title: 'Шаг 19 · Применение «Тарана»',
+    text: 'Нажмите на вражескую клетку G2 с защитой 5 — Таран уничтожит ВСЮ защиту одним ударом за 1 ресурс.',
     target: () => tAt(1, 6) // G2 (5 -> 0!)
   }
 ];
@@ -3205,9 +3179,7 @@ function renderTutorial() {
   $('tut-step').textContent = step.title;
   $('tut-text').textContent = step.text;
   $('tut-back').disabled = tutBusy || tutHistory.length === 0;
-  $('tut-next').style.display = step.infoOnly ? '' : 'none';
-  $('tut-next').disabled = tutBusy;
-  $('ap-wrap').classList.toggle('tut-res-glow', !!step.glowAp);
+  $('ap-wrap').classList.toggle('tut-res-glow', !!step.glowAp && !tutBusy);
 
   const encSet = new Set(findEnclosedCells(1, -1));
   for (let i = 0; i < g.length; i++) {
@@ -3241,12 +3213,11 @@ function advanceTutorialStep(step) {
     tutStepIdx++;
     if (tutStepIdx >= TUT_STEPS.length) {
       $('ap-wrap').classList.remove('tut-res-glow');
-      $('tut-next').style.display = 'none';
       renderTutorialBoardOnly();
       playSfx('win');
       $('tut-step').textContent = 'Обучение пройдено!';
-      $('tut-text').textContent = 'Поздравляем! Вы освоили все механики upkeep. Нажмите «Выйти», чтобы сыграть партию.';
-      $('msg').textContent = 'Все 21 шаг выполнены!';
+      $('tut-text').textContent = 'Вы освоили все механики upkeep. Нажмите «Выйти», чтобы сыграть партию.';
+      $('msg').textContent = 'Все шаги выполнены.';
       return;
     }
     const next = TUT_STEPS[tutStepIdx];
@@ -3258,7 +3229,7 @@ function advanceTutorialStep(step) {
     $('msg').textContent = 'Ход: красный…';
     playScriptedBot(step.botMoves(), () => {
       turn++;
-      ap = Math.max(ap, apFor(1));
+      ap = apFor(1);
       $('msg').textContent = 'Ваш ход.';
       finishAdvance();
     });
@@ -3284,6 +3255,7 @@ function startTutorial() {
   $('tolobby').style.display = 'none';
   $('spd').style.display = 'none';
   $('end').style.display = 'none';
+  $('tut-exit').style.display = '';
   TUT_STEPS[0].setup();
   showScreen('game');
   $('msg').textContent = 'Следуйте подсказкам обучения.';
@@ -3294,8 +3266,8 @@ function exitTutorial() {
   stopTutBot();
   tutActive = false;
   $('ap-wrap').classList.remove('tut-res-glow');
-  $('tut-next').style.display = 'none';
   $('tut-box').style.display = 'none';
+  $('tut-exit').style.display = 'none';
   $('new').style.display = '';
   $('tomenu').style.display = '';
   $('spd').style.display = '';
@@ -3309,18 +3281,10 @@ function prevTutorialStep() {
   renderTutorial();
 }
 
-function handleTutorialNext() {
-  if (tutBusy) return;
-  const step = TUT_STEPS[tutStepIdx];
-  if (!step || !step.infoOnly) return;
-  tutHistory.push(cloneState());
-  advanceTutorialStep(step);
-}
-
 function handleTutorialClick(i) {
   if (tutBusy) return;
   const step = TUT_STEPS[tutStepIdx];
-  if (!step || step.infoOnly || i !== step.target()) return;
+  if (!step || step.clickAp || i !== step.target()) return;
   tutHistory.push(cloneState());
   const moveCost = cost(i, 1);
   if (ap >= moveCost) ap -= moveCost;
@@ -3335,9 +3299,10 @@ function handleTutorialClick(i) {
 
   if (step.repeatUntil && !step.repeatUntil()) {
     renderTutorial();
-    return;
+    return r;
   }
   advanceTutorialStep(step);
+  return r;
 }
 
 function renderTutorialBoardOnly() {
@@ -3357,14 +3322,23 @@ function renderTutorialBoardOnly() {
   $('sc').innerHTML = `<span class="sc-i cur" style="background-color:var(--p1)">${cnt(1)}</span><span class="sc-i pat-safe" style="background-color:var(--p2)">${cnt(2)}</span>`;
 }
 
+// Клик по подсвеченной строке ресурсов на шаге 1
+$('ap-wrap').onclick = () => {
+  if (!tutActive || tutBusy) return;
+  const step = TUT_STEPS[tutStepIdx];
+  if (step && step.clickAp) {
+    tutHistory.push(cloneState());
+    advanceTutorialStep(step);
+  }
+};
+
 const _tutPrevAct = act;
 act = function(i) {
-  if (tutActive) { handleTutorialClick(i); return null; }
+  if (tutActive) return handleTutorialClick(i);
   return _tutPrevAct(i);
 };
 
 $('go-tut').onclick = startTutorial;
-$('tut-next').onclick = handleTutorialNext;
 $('tut-back').onclick = prevTutorialStep;
 $('tut-exit').onclick = exitTutorial;
 
