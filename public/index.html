@@ -2996,6 +2996,7 @@ function restoreState(snap) {
 
 function playScriptedBot(moves, done) {
   tutBusy = true;
+  renderTutorial(); // Сразу отображаем финальное состояние хода игрока (например, def=2 на D4!)
   let k = 0;
   const step = () => {
     if (!tutActive) { stopTutBot(); return; }
@@ -3059,6 +3060,10 @@ const TUT_STEPS = [
       // Обычная укреплённая клетка врага на F3 (защита 4)
       g[tAt(3, 5)].o = 2; // F4
       g[tAt(2, 5)].o = 2; g[tAt(2, 5)].def = 4; // F3 (def = 4!)
+
+      // Стены для будущего обычного контура (E1 и E2)
+      g[tAt(0, 4)].wall = true; // E1
+      g[tAt(1, 4)].wall = true; // E2
 
       // Реликвия «Таран» на G3 (видна с 1-го хода)
       g[tAt(2, 6)].relic = 'ram';
@@ -3150,9 +3155,14 @@ const TUT_STEPS = [
     target: () => tAt(0, 0) // A1 captures A1 + A2 + A3 for 0!
   },
   {
-    title: 'Шаг 17 · Путь к реликвии «Таран»',
-    text: 'На карте есть реликвии в золотой рамке. Захватите пустую клетку D3 (1 ресурс), чтобы подойти ближе к реликвии «Таран» (⛨) на G3.',
-    target: () => tAt(2, 3) // D3
+    title: 'Шаг 17 · Обычный контур с преградами',
+    text: 'Преграды (стены E1 и E2) тоже участвуют в замыкании контура! Захватите пустую клетку D3 за 1 ресурс, чтобы замкнуть область C1–C2–D1–D2 вместе со стенами и верхним краем.',
+    target: () => tAt(2, 3) // D3 -> closes C1, C2, D1, D2 (touches ONLY top edge!)
+  },
+  {
+    title: 'Шаг 18 · Бесплатный захват контура со стенами',
+    text: 'Вся область из 4 клеток (C1, C2, D1, D2) подсветилась бирюзовой рамкой — нажмите на D2, чтобы захватить её БЕСПЛАТНО.',
+    target: () => tAt(1, 3) // D2 captures all 4 for 0!
   },
   {
     title: 'Шаг 18 · Ещё шаг к Тарану',
@@ -3189,6 +3199,10 @@ const TUT_STEPS = [
 ];
 
 
+
+for (let _ti = 0; _ti < TUT_STEPS.length; _ti++) {
+  TUT_STEPS[_ti].title = TUT_STEPS[_ti].title.replace(/^Шаг \d+/, `Шаг ${_ti + 1}`);
+}
 
 function renderTutorial() {
   const step = TUT_STEPS[tutStepIdx];
