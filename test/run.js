@@ -50,6 +50,8 @@ assert.equal(Shared.firstTurnBonus(2, 2, 2), 0);
   const cacheEmpty = Shared.buildEnclosedCache(g, N, 1);
   assert.deepEqual(Array.from(cacheEmpty.all), [2 * N + 2]);
   assert.equal(Shared.isCellInEnclosed(g, N, 2 * N + 2, 1, cacheEmpty), true);
+  assert.equal(Shared.shouldRefreshPlan({ target: -1, pathSet: new Set() }, -1, g, 1, 1, false), false, 'Без цели и новой видимости план не должен пересчитываться на каждом шаге');
+  assert.equal(Shared.shouldRefreshPlan({ target: -1, pathSet: new Set() }, -1, g, 1, 1, true), true, 'При изменении видимости план должен обновляться');
   assert.equal(Shared.getEnclosedComponentAt(g, N, 2 * N + 2, 1, cacheEmpty).length, 1);
   g[2 * N + 2].o = 2;
   assert.equal(Shared.findEnclosedCells(g, N, 1, -1).length, 0, 'Контур не должен захватывать врага');
@@ -144,7 +146,18 @@ vm.runInContext(srvSrc.slice(roomStart, roomEnd) + '\nthis.UpkeepRoom = UpkeepRo
   assert.equal(nCtx.normalizeRoomId('upk-ab12'), 'UPK-AB12');
 }
 
-// Стресс-тест 60 партий ботов (все завершаются не позже MAX_ROUNDS + 1)
+// Стресс-тест 60 партий ботов с фиксированным seed (воспроизводимые результаты)
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const _origRandom = Math.random;
+Math.random = mulberry32(42);
 let wins = { aggro: 0, safe: 0, uni: 0, draw: 0 };
 for (let i = 0; i < 60; i++) {
   const rr = new rCtx.UpkeepRoom({ id: 'UPK-ST' + i, getConnections: () => [] });
@@ -161,6 +174,7 @@ for (let i = 0; i < 60; i++) {
   if (rr.winner === 0) wins.draw++;
   else wins[rr.strats[rr.winner]]++;
 }
+Math.random = _origRandom;
 
 // Проверка 25 шагов обучения на клиенте
 {
@@ -215,6 +229,26 @@ for (let i = 0; i < 60; i++) {
     }
     if (handleTutorialClick(tAt(0,6)) !== 'enclose') throw new Error('Bonus contour failed');
   `, cCtx);
+}
+
+
+// Проверка: при превращении лесопилки в базу защита (10) сохраняется, turnOrder корректный, chooseBotMove возвращает { cell, cost }
+{
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-T2B', getConnections: () => [] });
+  rr.N = 7;
+  rr.slots = [
+    { role: 'bot', color: 1, strat: 'uni', connId: null, ready: true, name: 'Синий' },
+    { role: 'bot', color: 2, strat: 'uni', connId: null, ready: true, name: 'Красный' }
+  ];
+  rr.startMatch();
+  assert.deepEqual([...rr.turnOrder].sort(), [1, 2], 'turnOrder должен содержать всех игроков');
+  rr.g[0] = { o: 1, base: false, def: 9, lvl: 0, tree: true, wall: false, relic: null };
+  const res = rr.applyAction(0, 1);
+  assert.equal(res.r, 'tree2base');
+  assert.equal(rr.g[0].base, true);
+  assert.equal(rr.g[0].def, 10, 'Защита при превращении лесопилки в базу НЕ должна сбрасываться');
+  const mv = rr.pickBotMove(rr.activeOwner, rr.ap, null, rr.getVisibleSet(rr.activeOwner));
+  assert.ok(mv && Number.isInteger(mv.cell) && Number.isInteger(mv.cost), 'pickBotMove должен возвращать { cell, cost }');
 }
 
 console.log('ALL_TESTS_PASSED', JSON.stringify(wins));

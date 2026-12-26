@@ -172,6 +172,41 @@ h1{font-size:1.3rem;margin:4px 0 12px}
    строго выровнены по строкам и столбцам при любом размере N и ширине экрана. */
 /* Обёртка игрового поля и вертикальной панели реликвий справа */
 #board-row{display:flex;align-items:flex-start;justify-content:center;gap:10px;width:100%}
+#grid-viewport{
+  position:relative;flex:1;min-width:0;overflow:hidden;border-radius:10px;
+  touch-action:none;
+}
+#grid-zoom{
+  transform-origin:0 0;will-change:transform;width:100%;
+}
+#zoom-btns{
+  position:absolute;right:8px;bottom:8px;z-index:20;
+  display:flex;flex-direction:column;gap:4px;
+}
+#zoom-btns .b{
+  width:32px;height:32px;padding:0;font-size:1.1rem;font-weight:700;
+  line-height:1;border-radius:8px;opacity:.9;
+  display:flex;align-items:center;justify-content:center;
+}
+#zoom-btns .b:hover{opacity:1}
+.tool-row{
+  display:grid;grid-template-columns:repeat(4,1fr);gap:6px;
+  max-width:460px;margin:8px auto 0;
+}
+.tbtn{
+  border:2px solid transparent;border-radius:8px;padding:7px 4px;
+  font-size:.86rem;font-weight:700;cursor:pointer;color:#fff;
+  transition:transform .1s ease,box-shadow .15s ease,opacity .15s ease;
+  opacity:.72;
+}
+.tbtn:hover{opacity:.95}
+.tbtn.active{
+  opacity:1;border-color:#fff;transform:translateY(-1px);
+  box-shadow:0 0 0 2px rgba(255,255,255,.35),0 4px 10px rgba(0,0,0,.25);
+}
+.m-1{background:#2d7dd2}.m-10{background:#2f9a58}.m-50{background:#d48806}.m-100{background:#cf3a3a}
+.a-btn{background:var(--panel);color:var(--fg);border-color:var(--border)}
+.a-btn.active{border-color:#36d99a;box-shadow:0 0 0 2px rgba(54,217,154,.35)}
 #grid{display:grid;gap:var(--gap,4px);flex:1;min-width:0;align-items:stretch}
 /* Вертикальная колонка с 5 иконками реликвий справа от сетки */
 #relic-bar{display:flex;flex-direction:column;gap:7px;flex:none;padding-top:2px}
@@ -580,7 +615,13 @@ select:disabled{opacity:.42;cursor:default}
   </div>
   <div id="sc"></div>
   <div id="board-row">
-    <div id="grid"></div>
+    <div id="grid-viewport">
+      <div id="grid-zoom"><div id="grid"></div></div>
+      <div id="zoom-btns" aria-label="Масштаб">
+        <button class="b" id="zoom-in" title="Приблизить">+</button>
+        <button class="b" id="zoom-out" title="Отдалить">−</button>
+      </div>
+    </div>
     <div id="relic-bar" aria-label="Реликвии"></div>
   </div>
   <div id="relic-tip" style="display:none"></div>
@@ -592,6 +633,18 @@ select:disabled{opacity:.42;cursor:default}
     <button class="b" id="tomenu">В меню</button>
     <button class="b" id="tolobby" style="display:none">В лобби</button>
     <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
+  </div>
+  <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
+    <button class="tbtn m-1 active" data-mult="1">×1</button>
+    <button class="tbtn m-10" data-mult="10">×10</button>
+    <button class="tbtn m-50" data-mult="50">×50</button>
+    <button class="tbtn m-100" data-mult="100">×100</button>
+  </div>
+  <div class="tool-row" id="area-bar" aria-label="Площадь действия">
+    <button class="tbtn a-btn active" data-area="1">1×1</button>
+    <button class="tbtn a-btn" data-area="3">3×3</button>
+    <button class="tbtn a-btn" data-area="5">5×5</button>
+    <button class="tbtn a-btn" data-area="7">7×7</button>
   </div>
   <div class="log-wrap" id="log-wrap" style="display:none">
     <div class="log-head"><span>Журнал действий</span><span id="logc">0</span></div>
@@ -758,11 +811,11 @@ function canSplitBase(i, who) {
    - стена (у врага): снятие цвета с его базы или ♣ стоит 5 Р;
    - нож: снятие цвета с вражеской клетки без защиты стоит 0 Р;
    - улучшение своей базы стоит столько, каков её текущий уровень. */
-function cost(i, who) {
+function cost(i, who, encCache = null) {
   const t = g[i];
   if (t.wall) return hasRelic(who, 'pick') ? 0 : 99;
   if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
-  if (t.o !== who && !t.wall && isCellInEnclosed(i, who)) return 0;
+  if (t.o !== who && !t.wall && isCellInEnclosed(i, who, encCache)) return 0;
   if (t.o !== 0 && t.o !== who && t.def === 0) {
     if ((t.base || t.tree) && hasRelic(t.o, 'wall')) return 5;
     if (hasRelic(who, 'knife')) return 0;
@@ -813,7 +866,8 @@ function apFor(who) {
 }
 /* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
 function firstTurnBonus(who) {
-  return window.UpkeepShared.firstTurnBonus(turn, who, PL);
+  const orderIdx = turnOrder.length ? turnOrder.indexOf(who) + 1 : who;
+  return window.UpkeepShared.firstTurnBonus(turn, orderIdx, PL);
 }
 
 /* Вычисляет множество клеток, видимых участнику who (туман войны):
@@ -1137,13 +1191,11 @@ function buildGrid() {
       });
       b.append(m, lv, d, ...rc);
       // Зажатие клетки повторяет действие (апгрейд базы, укрепление или снятие защиты)
-      b.onpointerdown = e => { if (e.button === 0 || e.pointerType !== 'mouse') startHold(i); };
       b.onpointerup = stopHold;
       b.onpointerleave = stopHold;
       b.onpointercancel = stopHold;
       // Правая кнопка мыши: тратит до 10 Р на защиту/снятие защиты или
       // улучшает базу настолько высоко, насколько хватает текущих ресурсов
-      b.oncontextmenu = e => { e.preventDefault(); rightClickAct(i); };
       el.appendChild(b);
       cells.push({ b, m, lv, d, rc });
     }
@@ -1320,6 +1372,8 @@ function start() {
     if (att % 80 === 79 && minD > floorD) minD--;
     else if (att > 700 && minD > 2) minD--;
   }
+  // Случайно перемешиваем стартовые позиции для симметрии спавна
+  window.UpkeepShared.shuffle(pos);
   pos.forEach((p, k) => {
     g[p] = { o: k + 1, base: true, home: k + 1, def: 0, lvl: 1 };
   });
@@ -1412,7 +1466,10 @@ function start() {
   rel = Array.from({ length: PL + 1 }, (_, a) =>
     Array.from({ length: PL + 1 }, (_, b) => (a > 0 && b > 0 && a !== b) ? (Math.random() * 26 | 0) : 0)
   );
-  ap = apFor(1);
+  turnOrder = window.UpkeepShared.shuffle(Array.from({ length: PL }, (_, k) => k + 1));
+  turnPos = 0;
+  activeOwner = turnOrder[0];
+  ap = apFor(activeOwner) + firstTurnBonus(activeOwner);
   over = false;
   playerOut = false;
   busy = false;
@@ -1654,10 +1711,10 @@ function apply(i, who) {
     t.def++;
     // Лесопилка с 10 защиты превращается в базу I уровня
     if (t.tree && t.def >= 10) {
+      // Накопленная защита при превращении лесопилки в базу НЕ сбрасывается
       t.tree = false;
       t.base = true;
       t.lvl = 1;
-      t.def = 0;
       return { r: 'tree2base', src: -1 };
     }
     return { r: 'fort', src: -1 };
@@ -1779,7 +1836,7 @@ function rightClickAct(i) {
     for (let k = 0; k < tries && rem >= 1; k++) {
       const c = cost(i, netYou);
       if (c > rem) break;
-      netWs.send(JSON.stringify({ type: 'act', cell: i }));
+      netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult, area: actionArea }));
       rem -= c;
       if (t.o !== netYou && t.o !== 0 && k >= (t.def || 0)) break;
     }
@@ -1923,15 +1980,16 @@ function aiTurn(who, done) {
 
   // Режим «Мгнов.»: прокручиваем весь ход бота в цикле без рекурсии и задержек
   if (SPEEDS[spdIdx].step === 0) {
-    let steps = 0, lastMove = -1;
+    let steps = 0, lastMove = -1, visChanged = false;
     while (left >= 0 && !over && steps++ < window.UpkeepShared.AI_MAX_STEPS) {
-      if (window.UpkeepShared.shouldRefreshPlan(plan, lastMove, g, who, steps - 1)) plan = makeAiPlan(who, left, vis);
-      const best = chooseAiMove(who, left, plan, vis);
-      if (best === null) break;
+      if (window.UpkeepShared.shouldRefreshPlan(plan, lastMove, g, who, steps - 1, visChanged)) { vis = getVisibleSet(who); plan = makeAiPlan(who, left, vis); visChanged = false; }
+      const mv = chooseAiMove(who, left, plan, vis);
+      if (mv === null) break;
+      const best = mv.cell;
       lastMove = best;
       const prevOwner = g[best].o;
       const prevBaseLvl = g[best].base ? g[best].lvl : 0;
-      left -= cost(best, who);
+      left -= mv.cost;
       const { r, src } = apply(best, who);
       let relNote = '';
       if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
@@ -1941,9 +1999,9 @@ function aiTurn(who, done) {
       addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
       if (r === 'strip' || r === 'enclose') logDropped(pruneDisconnected());
       // Обновляем видимость после захвата/апгрейда (туман войны открывается по ходу)
-      if (r === 'take' || r === 'up' || r === 'split') {
+      if (r === 'take' || r === 'up' || r === 'split' || r === 'enclose' || r === 'alchemy' || r === 'tree2base') {
         vis = getVisibleSet(who);
-        if (best === plan.target) plan = makeAiPlan(who, left, vis);
+        visChanged = true;
       }
       pulseCell(best);
       if (check()) { render(); return; }
@@ -1953,14 +2011,24 @@ function aiTurn(who, done) {
     return;
   }
 
-  // Пошаговый режим с анимацией каждого клика бота
+  // Пошаговый режим с анимацией каждого клика бота (единое обновление плана с сервером)
+  let animSteps = 0, animLastMove = -1, animVisChanged = false;
   const step = () => {
     if (id !== gid || over) return;
-    const best = chooseAiMove(who, left, plan, vis);
-    if (best === null) { done(); return; }
+    if (animSteps >= window.UpkeepShared.AI_MAX_STEPS) { done(); return; }
+    if (window.UpkeepShared.shouldRefreshPlan(plan, animLastMove, g, who, animSteps, animVisChanged)) {
+      vis = getVisibleSet(who);
+      plan = makeAiPlan(who, left, vis);
+      animVisChanged = false;
+    }
+    const mv = chooseAiMove(who, left, plan, vis);
+    if (mv === null) { done(); return; }
+    const best = mv.cell;
+    animSteps++;
+    animLastMove = best;
     const prevOwner = g[best].o;
     const prevBaseLvl = g[best].base ? g[best].lvl : 0;
-    left -= cost(best, who);
+    left -= mv.cost;
     const { r, src } = apply(best, who);
     let relNote = '';
     if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
@@ -1969,9 +2037,9 @@ function aiTurn(who, done) {
     }
     addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
     if (r === 'strip' || r === 'enclose') logDropped(pruneDisconnected());
-    if (r === 'take' || r === 'up' || r === 'split') {
+    if (r === 'take' || r === 'up' || r === 'split' || r === 'enclose' || r === 'alchemy' || r === 'tree2base') {
       vis = getVisibleSet(who);
-      if (best === plan.target) plan = makeAiPlan(who, left, vis);
+      animVisChanged = true;
     }
     pulseCell(best);
     if (check()) { render(); return; }
@@ -2529,7 +2597,7 @@ function renderNetBoard(st) {
 }
 
 // Перехватываем клики и завершение хода в сетевом режиме
-const _origAct = act;
+let _origAct = act;
 act = function(i) {
   if (netMode && netWs && netWs.readyState === 1) {
     if (over || busy || playerOut) return null;
@@ -2774,8 +2842,8 @@ const TUT_STEPS = [
     target: () => tAt(2, 2) // C3
   },
   {
-    title: 'Шаг 12 · Зажатие и правая кнопка мыши',
-    text: 'Сейчас у вас осталось 2 ресурса — при зажатии или клике правой кнопкой мыши (ПКМ) по лесопилке D4 вольются оба ресурса. А когда ресурсов в избытке, ПКМ ставит/снимает сразу до 10 защиты либо качает базу до максимума. Попробуйте на D4.',
+    title: 'Шаг 12 · Кнопки множителя (×1 / ×10 / ×50 / ×100)',
+    text: 'Под полем есть кнопки выбора, сколько ресурсов тратить за один клик: ×1, ×10, ×50 и ×100 (а ниже — площадь 1×1..7×7). Сейчас у вас 2 ресурса — нажмите на D4, чтобы влить оба.',
     target: () => tAt(3, 3), // D4 (def: 0 -> 2, ap -> 0 -> ход бота!)
     repeatUntil: () => ap === 0,
     // Бот честно: снимает 2 защиты с D4, снимает цвет с D4, ЗАХВАТЫВАЕТ D4,
@@ -2836,7 +2904,7 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 22 · Лесопилка → База I (10 защиты)',
-    text: 'Если накопить 10 защиты на лесопилке ♣, она превратится в новую базу I уровня! У вас сейчас ровно 10 ресурсов — нажмите ПКМ (или зажмите/кликните 10 раз) по лесопилке D1.',
+    text: 'Если накопить 10 защиты на лесопилке ♣, она превратится в новую базу I уровня с сохранением всей защиты! У вас сейчас 10 ресурсов — выберите ×10 снизу и нажмите на лесопилку D1 (или кликните 10 раз).',
     target: () => tAt(0, 3), // D1 (tree, def 0 -> 10 -> Base I, ap: 10 -> 0 -> ход бота)
     repeatUntil: () => g[tAt(0, 3)].base,
     botMoves: () => [tAt(4, 4)] // Бот укрепляет E5
@@ -3061,6 +3129,110 @@ rightClickAct = function(i) {
 $('go-tut').onclick = startTutorial;
 $('tut-back').onclick = prevTutorialStep;
 $('tut-exit').onclick = exitTutorial;
+
+
+/* --- Кнопки множителя (×1, ×10, ×50, ×100) и площади (1×1, 3×3, 5×5, 7×7) --- */
+document.querySelectorAll('#mult-bar .tbtn').forEach(btn => {
+  btn.onclick = () => {
+    actionMult = +btn.dataset.mult || 1;
+    document.querySelectorAll('#mult-bar .tbtn').forEach(b => b.classList.toggle('active', b === btn));
+  };
+});
+document.querySelectorAll('#area-bar .tbtn').forEach(btn => {
+  btn.onclick = () => {
+    actionArea = +btn.dataset.area || 1;
+    document.querySelectorAll('#area-bar .tbtn').forEach(b => b.classList.toggle('active', b === btn));
+  };
+});
+
+/* --- Обёртка над локальным act() для поддержки множителя и площади --- */
+const _baseSingleAct = _origAct;
+_origAct = function(center) {
+  if (tutActive) return _baseSingleAct(center);
+  if (actionMult === 1 && actionArea === 1) return _baseSingleAct(center);
+  const half = (actionArea - 1) >> 1;
+  const cr = center / N | 0, cc = center % N;
+  const targets = [];
+  for (let dr = -half; dr <= half; dr++) {
+    for (let dc = -half; dc <= half; dc++) {
+      const rr = cr + dr, ccc = cc + dc;
+      if (rr >= 0 && rr < N && ccc >= 0 && ccc < N) targets.push(rr * N + ccc);
+    }
+  }
+  let lastR = null;
+  for (let pass = 0; pass < actionMult && !over && !busy && !playerOut; pass++) {
+    let any = false;
+    for (const idx of targets) {
+      if (over || busy || playerOut) break;
+      const r = _baseSingleAct(idx);
+      if (r) { lastR = r; any = true; }
+    }
+    if (!any) break;
+  }
+  return lastR;
+};
+
+/* --- Масштабирование сетки (колесо мыши, щипок на телефоне, кнопки + / −) --- */
+let gridZoom = 1, panX = 0, panY = 0;
+function applyGridZoom() {
+  const vp = $('grid-viewport'), gz = $('grid-zoom');
+  if (!vp || !gz) return;
+  const vw = vp.clientWidth || 1, vh = vp.clientHeight || 1;
+  const maxX = 0, minX = Math.min(0, vw - vw * gridZoom);
+  const maxY = 0, minY = Math.min(0, vh - vh * gridZoom);
+  panX = Math.max(minX, Math.min(maxX, panX));
+  panY = Math.max(minY, Math.min(maxY, panY));
+  gz.style.transform = `translate(${panX}px, ${panY}px) scale(${gridZoom})`;
+}
+function setGridZoom(next, cx = null, cy = null) {
+  const vp = $('grid-viewport');
+  const clamped = Math.max(1, Math.min(3.2, next));
+  if (vp && cx !== null && cy !== null && clamped !== gridZoom) {
+    const ratio = clamped / gridZoom;
+    panX = cx - (cx - panX) * ratio;
+    panY = cy - (cy - panY) * ratio;
+  }
+  gridZoom = clamped;
+  if (gridZoom === 1) { panX = 0; panY = 0; }
+  applyGridZoom();
+}
+$('zoom-in').onclick = () => setGridZoom(gridZoom + 0.25);
+$('zoom-out').onclick = () => setGridZoom(gridZoom - 0.25);
+const _vpEl = $('grid-viewport');
+_vpEl.addEventListener('wheel', e => {
+  e.preventDefault();
+  const rect = _vpEl.getBoundingClientRect();
+  setGridZoom(gridZoom + (e.deltaY < 0 ? 0.2 : -0.2), e.clientX - rect.left, e.clientY - rect.top);
+}, { passive: false });
+let _pinchDist = 0, _pinchZoom = 1, _drag = null;
+_vpEl.addEventListener('touchstart', e => {
+  if (e.touches.length === 2) {
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    _pinchDist = Math.hypot(dx, dy);
+    _pinchZoom = gridZoom;
+    _drag = null;
+  } else if (e.touches.length === 1 && gridZoom > 1) {
+    _drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, px: panX, py: panY };
+  }
+}, { passive: true });
+_vpEl.addEventListener('touchmove', e => {
+  if (e.touches.length === 2 && _pinchDist > 0) {
+    e.preventDefault();
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const d = Math.hypot(dx, dy);
+    const rect = _vpEl.getBoundingClientRect();
+    const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+    const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+    setGridZoom(_pinchZoom * (d / _pinchDist), cx, cy);
+  } else if (e.touches.length === 1 && _drag && gridZoom > 1) {
+    panX = _drag.px + (e.touches[0].clientX - _drag.x);
+    panY = _drag.py + (e.touches[0].clientY - _drag.y);
+    applyGridZoom();
+  }
+}, { passive: false });
+_vpEl.addEventListener('touchend', () => { _pinchDist = 0; _drag = null; });
 
 </script>
 </body>

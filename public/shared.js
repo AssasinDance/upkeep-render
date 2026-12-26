@@ -56,6 +56,15 @@
     }
   };
 
+  /* Перемешивание Фишера—Йейтса (для честного спавна баз и случайного порядка ходов) */
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = (Math.random() * (i + 1)) | 0;
+      const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
+    }
+    return arr;
+  }
+
   /* Таблица предвычисленных соседей по размеру поля N (без аллокаций на каждый вызов) */
   const _nbCache = new Map();
   function getNeighborsTable(N) {
@@ -328,9 +337,11 @@
   }
 
   /* Единое правило обновления плана ИИ (одинаковое для клиента и сервера) */
-  function shouldRefreshPlan(plan, lastMove, g, who, steps) {
-    if (!plan || plan.target === -1) return true;
-    if (lastMove === plan.target || g[plan.target].o === who) return true;
+  function shouldRefreshPlan(plan, lastMove, g, who, steps, visChanged = false) {
+    if (!plan) return true;
+    // Если цели нет, не гоняем Дейкстру на каждом шаге — ждём изменения видимости или 4 шагов
+    if (plan.target === -1) return !!visChanged || (steps > 0 && steps % 4 === 0);
+    if (visChanged || lastMove === plan.target || g[plan.target].o === who) return true;
     return steps > 0 && steps % 4 === 0;
   }
 
@@ -434,10 +445,10 @@
         const sc = 12 + comp.length * 6.5 + eb + Math.random() * 0.35;
         if (sc > bestEncScore) { bestEncScore = sc; bestEnc = entry; }
       }
-      if (bestEnc !== null) return bestEnc;
+      if (bestEnc !== null) return { cell: bestEnc, cost: 0 };
     }
 
-    let best = null, bs = -1e9;
+    let best = null, bestCost = 0, bs = -1e9;
     let anyBaseThreatened = false;
     for (let i = 0; i < g.length; i++) {
       if (g[i].o === who && g[i].base && nbTbl[i].some(k => g[k].o !== 0 && g[k].o !== who && (!vis || vis.has(k)))) {
@@ -447,9 +458,12 @@
     }
 
     const attackCandidates = [];
+    const ownCandidates = [];
     for (let j = 0; j < g.length; j++) {
       if (vis && !vis.has(j)) continue;
-      if (!canAct(j, who, encCache) || cost(j, who, encCache) > left) continue;
+      if (!canAct(j, who, encCache)) continue;
+      const mvCost = cost(j, who, encCache);
+      if (mvCost > left) continue;
       const t = g[j], nbs = nbTbl[j];
       if (t.o === who) {
         let s;
@@ -474,25 +488,23 @@
           if (t.def >= cap) continue;
           if (t.tree && t.def >= 4) {
             s = 3.2 + (t.def - 3) * 1.4 + adjSyn * 1.2 + Math.random() * 0.35;
-            if (s > bs) { bs = s; best = j; }
+            if (s > bs) { bs = s; best = j; bestCost = mvCost; }
             continue;
           }
           const adjE = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
           const nearBase = nbs.some(k => g[k].base && g[k].o === who);
-          const ownBridgeRisk = adjE > 0 ? countDisconnectedIfRemoved(g, N, j, who) : 0;
-          const chokeVal = (!t.tree && !nearBase) ? chokepointValue(g, N, j, who) : 0;
-          const isKey = t.tree || nearBase || ownBridgeRisk > 0 || chokeVal > 0;
-          if (adjE === 0 && !(isKey && Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
+          if (adjE === 0 && !(Q.calmDefCap > 0 && t.def < Q.calmDefCap)) continue;
           const adjOpenBase = nearBase && nbs.some(k => g[k].o === who && g[k].base && nbTbl[k].some(n => g[n].o === 0 && !g[n].wall));
           const defPenalty = t.def * Q.fd + (t.def >= 3 ? (t.def - 2) * 1.45 : 0);
           const urgentDef = (adjE > 0 && (t.tree || nearBase)) ? (t.def < 2 ? 3.8 : t.def < 3 ? 2.0 : 0.6) : 0;
-          const chokeBonus = chokeVal > 0 ? chokeVal * (adjE > 0 ? 1.35 : 0.9) * (0.5 + Q.fw * 0.4) : 0;
-          const bridgeBonus = ownBridgeRisk > 0 ? Math.min(6, ownBridgeRisk * 1.1) * (0.4 + Q.fw * 0.6) : 0;
           s = adjE * Q.fw - defPenalty + (t.tree ? Q.ft : 0) + (nearBase ? Q.fb : 0)
-            + urgentDef + chokeBonus + bridgeBonus - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
-          if (s < Q.fth) continue;
+            + urgentDef - (adjE === 0 && adjOpenBase ? 5 : 0) + Math.random() * 0.35;
+          if (s < Q.fth - 4.0) continue;
+          // Дорогие оценки мостов и узких проходов откладываем на этап top-12
+          ownCandidates.push({ j, s, mvCost, adjE, nearBase, isTree: !!t.tree });
+          continue;
         }
-        if (s > bs) { bs = s; best = j; }
+        if (s > bs) { bs = s; best = j; bestCost = mvCost; }
       } else {
         const isEnemy = t.o !== 0;
         const anger = isEnemy ? Math.max(0, -rel[who][t.o]) : 0;
@@ -521,10 +533,24 @@
         if (t.tree) s += Q.tree + (canBreakNow ? 5.5 : 0);
         if (t.wall) s += 4.2;
         if (isEnemy && !canBreakNow) s -= 6;
-        attackCandidates.push({ j, s, isEnemy, canBreakNow, mineN, freeN });
+        attackCandidates.push({ j, s, mvCost, isEnemy, canBreakNow, mineN, freeN });
       }
     }
 
+
+    // Дорогие проверки «мостов» и узких проходов считаем только для top-12 своих клеток
+    ownCandidates.sort((a, b) => b.s - a.s);
+    const ownLim = Math.min(ownCandidates.length, 12);
+    for (let k = 0; k < ownLim; k++) {
+      const oc = ownCandidates[k];
+      let s = oc.s;
+      const ownBridgeRisk = oc.adjE > 0 ? countDisconnectedIfRemoved(g, N, oc.j, who) : 0;
+      const chokeVal = (!oc.isTree && !oc.nearBase) ? chokepointValue(g, N, oc.j, who) : 0;
+      if (oc.adjE === 0 && !(oc.isTree || oc.nearBase || ownBridgeRisk > 0 || chokeVal > 0)) continue;
+      if (chokeVal > 0) s += chokeVal * (oc.adjE > 0 ? 1.35 : 0.9) * (0.5 + Q.fw * 0.4);
+      if (ownBridgeRisk > 0) s += Math.min(6, ownBridgeRisk * 1.1) * (0.4 + Q.fw * 0.6);
+      if (s >= Q.fth && s > bs) { bs = s; best = oc.j; bestCost = oc.mvCost; }
+    }
     // Дорогие эвристики считаем только для перспективных кандидатов (топ-12)
     attackCandidates.sort((a, b) => b.s - a.s);
     const limit = Math.min(attackCandidates.length, 12);
@@ -543,14 +569,14 @@
           if (cutEnemy > 0) s += Math.min(12, cutEnemy * 2.2);
         }
       }
-      if (s > bs) { bs = s; best = cand.j; }
+      if (s > bs) { bs = s; best = cand.j; bestCost = cand.mvCost; }
     }
-    return best;
+    return best === null ? null : { cell: best, cost: bestCost };
   }
 
   return {
     ROM, MAXL, MAX_ROUNDS, AI_MAX_STEPS, COLN, RELIC_KEYS, RELICS, S,
-    getNeighborsTable, neighbors,
+    shuffle, getNeighborsTable, neighbors,
     firstTurnBonus, wallCountFor, encEdgeClasses,
     findEnclosedCells, buildEnclosedCache, getEnclosedComponentAt, isCellInEnclosed, simulateEnclosure,
     countDisconnectedIfRemoved, chokepointValue, lookaheadBonus,

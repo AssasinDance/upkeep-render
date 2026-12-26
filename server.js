@@ -60,6 +60,8 @@ class UpkeepRoom {
     this.totalRelics = 0;
     this.turn = 1;
     this.activeOwner = 1;
+    this.turnOrder = [];
+    this.turnPos = 0;
     this.ap = 0;
     this.lastIdx = -1;
     this.lastMsg = '';
@@ -99,11 +101,11 @@ class UpkeepRoom {
     const t = this.g[i];
     return !t.wall && t.o === who && !t.base && this.findMaxBaseNeighbor(i, who) !== -1;
   }
-  cost(i, who) {
+  cost(i, who, encCache = null) {
     const t = this.g[i];
     if (t.wall) return this.hasRelic(who, 'pick') ? 0 : 99;
     if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
-    if (t.o !== who && !t.wall && this.isCellInEnclosed(i, who)) return 0;
+    if (t.o !== who && !t.wall && Shared.isCellInEnclosed(this.g, this.N, i, who, encCache)) return 0;
     if (t.o !== 0 && t.o !== who && t.def === 0) {
       if ((t.base || t.tree) && this.hasRelic(t.o, 'wall')) return 5;
       if (this.hasRelic(who, 'knife')) return 0;
@@ -131,7 +133,8 @@ class UpkeepRoom {
   }
   /* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
   firstTurnBonus(who) {
-    return Shared.firstTurnBonus(this.turn, who, this.slots.length);
+    const orderIdx = this.turnOrder && this.turnOrder.length ? this.turnOrder.indexOf(who) + 1 : who;
+    return Shared.firstTurnBonus(this.turn, orderIdx, this.slots.length);
   }
   aliveOwners() {
     const res = [];
@@ -300,6 +303,8 @@ class UpkeepRoom {
       if (att % 80 === 79 && minD > floorD) minD--;
       else if (att > 700 && minD > 2) minD--;
     }
+    // Случайное перемешивание стартовых позиций устраняет геометрическую асимметрию спавна
+    Shared.shuffle(pos);
     pos.forEach((p, k) => { this.g[p] = { o: k + 1, base: true, home: k + 1, def: 0, lvl: 1 }; });
 
     const wc = Shared.wallCountFor(N);
@@ -375,8 +380,10 @@ class UpkeepRoom {
     this.over = false;
     this.winner = 0;
     this.turn = 1;
-    this.activeOwner = 1;
-    this.ap = this.apFor(1);
+    this.turnOrder = Shared.shuffle(Array.from({ length: PL }, (_, i) => i + 1));
+    this.turnPos = 0;
+    this.activeOwner = this.turnOrder[0];
+    this.ap = this.apFor(this.activeOwner) + this.firstTurnBonus(this.activeOwner);
     this.lastIdx = -1;
     this.logs = [];
     this.scoreHistory = [];
@@ -420,7 +427,8 @@ class UpkeepRoom {
       t.def++;
       // Лесопилка с 10 защиты автоматически превращается в базу I уровня
       if (t.tree && t.def >= 10) {
-        t.tree = false; t.base = true; t.lvl = 1; t.def = 0;
+        // При превращении лесопилки в базу накопленная защита СОХРАНЯЕТСЯ
+        t.tree = false; t.base = true; t.lvl = 1;
         return { r: 'tree2base', src: -1 };
       }
       return { r: 'fort', src: -1 };
@@ -496,18 +504,23 @@ class UpkeepRoom {
 
   advanceTurn() {
     if (this.over || !this.started) return;
-    const PL = this.slots.length;
+    if (!this.turnOrder || this.turnOrder.length !== this.slots.length) {
+      this.turnOrder = Array.from({ length: this.slots.length }, (_, i) => i + 1);
+      this.turnPos = Math.max(0, this.turnOrder.indexOf(this.activeOwner));
+    }
+    const PL = this.turnOrder.length;
     let next = this.activeOwner;
     for (let step = 0; step < PL; step++) {
-      next++;
-      if (next > PL) {
-        next = 1;
+      this.turnPos++;
+      if (this.turnPos >= PL) {
+        this.turnPos = 0;
         this.turn++;
         this.recordScores();
         this.decayRelations();
         this.penalizeLeader();
         if (this.checkWinner()) return;
       }
+      next = this.turnOrder[this.turnPos];
       if (this.cnt(next) > 0) break;
     }
     this.activeOwner = next;
@@ -527,8 +540,8 @@ class UpkeepRoom {
     );
   }
 
-  pickBotMove(who, left, plan = null) {
-    const vis = this.getVisibleSet(who);
+  pickBotMove(who, left, plan = null, vis = null) {
+    const curVis = vis !== null ? vis : this.getVisibleSet(who);
     return Shared.chooseBotMove({
       g: this.g,
       N: this.N,
@@ -538,7 +551,7 @@ class UpkeepRoom {
       canAct: (i, w, ec) => this.canAct(i, w, ec),
       cost: (i, w, ec) => this.cost(i, w, ec),
       findMaxBaseNeighbor: (i, w) => this.findMaxBaseNeighbor(i, w)
-    }, who, left, plan, vis);
+    }, who, left, plan, curVis);
   }
 
   /* Асинхронный запуск ходов ботов с учётом скорости хоста (1× / 3× / Мгнов.) */
@@ -575,23 +588,25 @@ class UpkeepRoom {
     }
 
     const who = this.activeOwner;
-    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0, lastMove = -1;
-    let plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
+    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0, lastMove = -1, visChanged = false;
+    let vis = this.getVisibleSet(who);
+    let plan = this.makeAiPlan(who, left, vis);
     const tick = () => {
       if (this.matchId !== mid || this.over || !this.started) return;
-      if (Shared.shouldRefreshPlan(plan, lastMove, this.g, who, steps)) plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
-      const best = left >= 0 && steps++ < Shared.AI_MAX_STEPS ? this.pickBotMove(who, left, plan) : null;
-      lastMove = best === null ? -1 : best;
-      if (best === null) {
+      if (Shared.shouldRefreshPlan(plan, lastMove, this.g, who, steps, visChanged)) { vis = this.getVisibleSet(who); plan = this.makeAiPlan(who, left, vis); visChanged = false; }
+      const mv = left >= 0 && steps++ < Shared.AI_MAX_STEPS ? this.pickBotMove(who, left, plan, vis) : null;
+      if (mv === null) {
         this.stepNextOwner();
         if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
         this.broadcastState();
         this.maybeRunBots();
         return;
       }
+      const best = mv.cell;
+      lastMove = best;
       const prevOwner = this.g[best].o;
       const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
-      left -= this.cost(best, who);
+      left -= mv.cost;
       const { r, src } = this.applyAction(best, who);
       let relNote = '';
       if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
@@ -609,18 +624,23 @@ class UpkeepRoom {
   }
 
   stepNextOwner() {
-    const PL = this.slots.length;
+    if (!this.turnOrder || this.turnOrder.length !== this.slots.length) {
+      this.turnOrder = Array.from({ length: this.slots.length }, (_, i) => i + 1);
+      this.turnPos = Math.max(0, this.turnOrder.indexOf(this.activeOwner));
+    }
+    const PL = this.turnOrder.length;
     let next = this.activeOwner;
     for (let step = 0; step < PL; step++) {
-      next++;
-      if (next > PL) {
-        next = 1;
+      this.turnPos++;
+      if (this.turnPos >= PL) {
+        this.turnPos = 0;
         this.turn++;
         this.recordScores();
         this.decayRelations();
         this.penalizeLeader();
         if (this.checkWinner()) return;
       }
+      next = this.turnOrder[this.turnPos];
       if (this.cnt(next) > 0) break;
     }
     this.activeOwner = next;
@@ -629,16 +649,18 @@ class UpkeepRoom {
   }
 
   runBotTurnInstant(who) {
-    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0, lastMove = -1;
-    let plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
+    let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0, lastMove = -1, visChanged = false;
+    let vis = this.getVisibleSet(who);
+    let plan = this.makeAiPlan(who, left, vis);
     while (left >= 0 && !this.over && steps++ < Shared.AI_MAX_STEPS) {
-      if (Shared.shouldRefreshPlan(plan, lastMove, this.g, who, steps)) plan = this.makeAiPlan(who, left, this.getVisibleSet(who));
-      const best = this.pickBotMove(who, left, plan);
-      if (best === null) break;
+      if (Shared.shouldRefreshPlan(plan, lastMove, this.g, who, steps - 1, visChanged)) { vis = this.getVisibleSet(who); plan = this.makeAiPlan(who, left, vis); visChanged = false; }
+      const mv = this.pickBotMove(who, left, plan, vis);
+      if (mv === null) break;
+      const best = mv.cell;
       lastMove = best;
       const prevOwner = this.g[best].o;
       const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
-      left -= this.cost(best, who);
+      left -= mv.cost;
       const { r, src } = this.applyAction(best, who);
       let relNote = '';
       if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
@@ -647,6 +669,7 @@ class UpkeepRoom {
       }
       this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote, src >= 0 ? [best, src] : [best]);
       if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
+      if (r === 'take' || r === 'up' || r === 'split' || r === 'enclose' || r === 'alchemy' || r === 'tree2base') visChanged = true;
       this.lastIdx = best;
       if (this.checkWinner()) return;
     }
@@ -702,6 +725,7 @@ class UpkeepRoom {
         scores,
         turn: this.turn,
         activeOwner: this.activeOwner,
+        turnOrder: this.turnOrder,
         isHost: conn.id === this.hostConnId,
         spdIdx: this.spdIdx,
         ap: this.activeOwner === you ? this.ap : 0,
@@ -885,25 +909,50 @@ class UpkeepRoom {
 
     if (msg.type === 'act' && this.started && !this.over && you === this.activeOwner) {
       if (!Number.isInteger(msg.cell)) return;
-      const i = msg.cell;
-      if (i < 0 || i >= this.g.length) return;
-      if (!this.canAct(i, you)) return;
-      const c = this.cost(i, you);
-      if (c > this.ap) return;
-
-      const prevOwner = this.g[i].o;
-      const prevBaseLvl = this.g[i].base ? this.g[i].lvl : 0;
-      this.ap -= c;
-      const { r, src } = this.applyAction(i, you);
-      let relNote = '';
-      if (r === 'strip' && prevOwner > 0 && prevOwner !== you) {
-        const d = this.penalizeRelation(prevOwner, you, this.g[i], prevBaseLvl);
-        relNote = ` (отн. -${d} → ${this.rel[prevOwner][you]})`;
+      const center = msg.cell;
+      if (center < 0 || center >= this.g.length) return;
+      const mult = [1, 10, 50, 100].includes(msg.mult) ? msg.mult : 1;
+      const area = [1, 3, 5, 7].includes(msg.area) ? msg.area : 1;
+      const half = (area - 1) >> 1;
+      const cr = center / this.N | 0, cc = center % this.N;
+      const targets = [];
+      for (let dr = -half; dr <= half; dr++) {
+        for (let dc = -half; dc <= half; dc++) {
+          const rr = cr + dr, ccc = cc + dc;
+          if (rr >= 0 && rr < this.N && ccc >= 0 && ccc < this.N) targets.push(rr * this.N + ccc);
+        }
       }
-      this.addLog(you, this.describe(you, i, r, prevOwner, src) + relNote, src >= 0 ? [i, src] : [i]);
-      if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
-      this.lastIdx = i;
-      this.checkWinner();
+      let didAny = false, lastChanged = center;
+      for (let pass = 0; pass < mult && !this.over; pass++) {
+        let passDid = false;
+        let encCache = Shared.buildEnclosedCache(this.g, this.N, you);
+        for (const i of targets) {
+          if (this.over) break;
+          if (!this.canAct(i, you, encCache)) continue;
+          const c = this.cost(i, you, encCache);
+          if (c > this.ap) continue;
+          const prevOwner = this.g[i].o;
+          const prevBaseLvl = this.g[i].base ? this.g[i].lvl : 0;
+          this.ap -= c;
+          const { r, src } = this.applyAction(i, you);
+          let relNote = '';
+          if (r === 'strip' && prevOwner > 0 && prevOwner !== you) {
+            const d = this.penalizeRelation(prevOwner, you, this.g[i], prevBaseLvl);
+            relNote = ` (отн. -${d} → ${this.rel[prevOwner][you]})`;
+          }
+          this.addLog(you, this.describe(you, i, r, prevOwner, src) + relNote, src >= 0 ? [i, src] : [i]);
+          if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
+          lastChanged = i;
+          didAny = true;
+          passDid = true;
+          if (this.checkWinner()) break;
+          // После захвата/отрезания обновляем контурный кэш, но продолжаем красить остаток площади
+          if (r === 'strip' || r === 'enclose' || r === 'take') encCache = Shared.buildEnclosedCache(this.g, this.N, you);
+        }
+        if (!passDid) break;
+      }
+      if (!didAny) return;
+      this.lastIdx = lastChanged;
       this.broadcastState();
       if (!this.over && ![...this.g.keys()].some(j => this.canAct(j, you) && this.cost(j, you) <= this.ap)) {
         this.advanceTurn();
