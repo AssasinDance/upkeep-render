@@ -60,10 +60,10 @@ class UpkeepRoom {
     this.botTimer = null;
     this.matchId = 0;
     this.slots = [
-      { role: 'host', color: 1, strat: 'random', connId: null, ready: true,  name: 'Хост' },
-      { role: 'wait', color: 2, strat: 'random', connId: null, ready: false, name: 'Игрок 2' },
-      { role: 'bot',  color: 3, strat: 'random', connId: null, ready: true,  name: 'Зелёный' },
-      { role: 'bot',  color: 4, strat: 'random', connId: null, ready: true,  name: 'Жёлтый' }
+      { role: 'host', color: 1, strat: 'random', connId: null, clientId: null, ready: true,  name: 'Хост' },
+      { role: 'wait', color: 2, strat: 'random', connId: null, clientId: null, ready: false, name: 'Игрок 2' },
+      { role: 'bot',  color: 3, strat: 'random', connId: null, clientId: null, ready: true,  name: 'Зелёный' },
+      { role: 'bot',  color: 4, strat: 'random', connId: null, clientId: null, ready: true,  name: 'Жёлтый' }
     ];
 
     // Игровое состояние (инициализируется в startMatch)
@@ -847,19 +847,43 @@ class UpkeepRoom {
   }
 
   /* --- Обработчики WebSocket-событий PartyKit --- */
-  onConnect(conn) {
-    if (!this.hostConnId) {
+  onConnect(conn, clientId = null) {
+    // 1) Приоритетное переподключение по постоянному clientId (работает и в лобби, и в активной игре!)
+    if (clientId) {
+      const reconIdx = this.slots.findIndex(s => s.clientId === clientId && s.role !== 'bot');
+      if (reconIdx !== -1) {
+        this.slots[reconIdx].connId = conn.id;
+        if (reconIdx === 0 || !this.hostConnId) this.hostConnId = conn.id;
+        if (this.started) this.broadcastState();
+        else this.broadcastLobby();
+        return;
+      }
+    }
+
+    // 2) Первый игрок становится хостом
+    if (!this.hostConnId && !this.started) {
       this.hostConnId = conn.id;
       this.slots[0].connId = conn.id;
+      this.slots[0].clientId = clientId;
       this.slots[0].role = 'host';
       this.slots[0].ready = true;
     } else if (!this.started) {
-      // Ищем любой свободный слот игрока (wait или освободившийся human)
+      // 3) Свободный слот в лобби
       const openIdx = this.slots.findIndex((s, i) => i > 0 && (s.role === 'wait' || s.role === 'human') && !s.connId);
       if (openIdx !== -1) {
         this.slots[openIdx].connId = conn.id;
+        this.slots[openIdx].clientId = clientId;
         this.slots[openIdx].role = 'human';
         this.slots[openIdx].ready = false;
+      }
+    } else {
+      // 4) Фоллбэк во время активной игры: если у живого игрока оборвалась связь,
+      //    занимаем отключённый слот, чтобы персонаж не «повисал» без игрока.
+      const dcIdx = this.slots.findIndex(s => (s.role === 'human' || s.role === 'host') && !s.connId);
+      if (dcIdx !== -1) {
+        this.slots[dcIdx].connId = conn.id;
+        if (clientId) this.slots[dcIdx].clientId = clientId;
+        if (dcIdx === 0 || !this.hostConnId) this.hostConnId = conn.id;
       }
     }
     if (this.started) this.broadcastState();
@@ -868,12 +892,16 @@ class UpkeepRoom {
 
   onClose(conn) {
     const idx = this.slots.findIndex(s => s.connId === conn.id);
-    if (idx !== -1 && !this.started) {
+    if (idx !== -1) {
       this.slots[idx].connId = null;
-      this.slots[idx].ready = false;
-      if (idx !== 0) this.slots[idx].role = 'wait';
+      // Во время партии НЕ сбрасываем role и clientId, чтобы игрок вернулся в свой слот
+      if (!this.started) {
+        this.slots[idx].ready = false;
+        this.slots[idx].clientId = null;
+        if (idx !== 0) this.slots[idx].role = 'wait';
+      }
     }
-    if (conn.id === this.hostConnId) {
+    if (conn.id === this.hostConnId && !this.started) {
       const nextHuman = this.slots.find(s => s.connId);
       this.hostConnId = nextHuman ? nextHuman.connId : null;
       if (nextHuman) { nextHuman.role = 'host'; nextHuman.ready = true; }
@@ -906,6 +934,7 @@ class UpkeepRoom {
             color,
             strat: ['random', 'aggro', 'safe', 'uni'].includes(s.strat) ? s.strat : 'random',
             connId: keepConn,
+            clientId: role === 'bot' ? null : (prev?.clientId || null),
             ready: role === 'host' || role === 'bot' ? true : !!prev?.ready,
             name: COLN[color]
           };
@@ -1062,7 +1091,7 @@ function getOrCreateRoom(roomId) {
 setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of rooms.entries()) {
-    if (entry.emptyAt && now - entry.emptyAt > 10 * 60 * 1000) {
+    if (entry.emptyAt && now - entry.emptyAt > 30 * 60 * 1000) {
       rooms.delete(id);
     }
   }
@@ -1107,7 +1136,8 @@ wss.on('connection', (ws, req) => {
   ws.id = randomUUID();
   entry.conns.add(ws);
 
-  entry.game.onConnect(ws);
+  const clientId = (fullUrl.searchParams.get('cid') || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || null;
+  entry.game.onConnect(ws, clientId);
 
   ws.on('message', data => {
     entry.game.onMessage(data.toString(), ws);

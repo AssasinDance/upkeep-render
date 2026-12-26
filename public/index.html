@@ -290,6 +290,16 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 /* Подсветка готового к захвату контура (клик бесплатно забирает всю область) */
 @keyframes encPulse{0%,100%{box-shadow:inset 0 0 0 2px #36d99a}50%{box-shadow:inset 0 0 0 3px #7cffc8,0 0 8px rgba(54,217,154,.45)}}
 .c.can-enclose{animation:encPulse 1.6s ease-in-out infinite}
+/* Обучение: яркая пульсирующая цель, по которой нужно нажать на текущем шаге */
+@keyframes tutPulse{0%,100%{box-shadow:inset 0 0 0 3px #ffe07d,0 0 0 2px rgba(255,224,125,.55)}50%{box-shadow:inset 0 0 0 3px #fff,0 0 12px rgba(255,224,125,.9)}}
+.c.tut-target{z-index:5;cursor:pointer!important;animation:tutPulse 1.1s ease-in-out infinite}
+#tut-box{
+  margin:0 auto 10px;padding:10px 12px;max-width:460px;
+  background:var(--panel);border:1.5px solid #f2c94c;border-radius:10px;
+  text-align:left;font-size:.86rem;line-height:1.45;
+}
+#tut-head{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:4px;font-size:.8rem;opacity:.85}
+#tut-exit{padding:4px 10px;font-size:.76rem;border-radius:6px}
 /* Подсветка доступных для атаки/захвата клеток */
 .c.can{box-shadow:inset 0 0 0 2px var(--hint)}
 
@@ -418,6 +428,7 @@ select:disabled{opacity:.42;cursor:default}
 <main id="menu-home" class="menu-scr">
   <h1>upkeep</h1>
   <div class="menu-stack">
+    <button class="b big" id="go-tut" style="background:#2f9a58;border-color:#2f9a58">Обучение</button>
     <button class="b big" id="go-solo">Одиночная игра</button>
     <button class="b" id="go-net" style="padding:12px 24px;font-size:1.02rem">Сетевая игра</button>
   </div>
@@ -534,6 +545,10 @@ select:disabled{opacity:.42;cursor:default}
 <main id="game" style="display:none">
   <h1>upkeep</h1>
   <div class="ap">Ход <span id="trn">1</span> · Ресурсы: <span id="ap">4</span></div>
+  <div id="tut-box" style="display:none">
+    <div id="tut-head"><span id="tut-step">Шаг 1</span><button class="b" id="tut-exit">Выйти</button></div>
+    <div id="tut-text"></div>
+  </div>
   <div id="sc"></div>
   <div id="board-row">
     <div id="grid"></div>
@@ -2567,10 +2582,25 @@ function normalizeCode(code) {
   const raw = String(code || '').trim().toUpperCase().replace(/^UPK-?/, '').replace(/[^A-Z0-9]/g, '');
   return raw ? 'UPK-' + raw.slice(0, 8) : '';
 }
+/* Постоянный ID клиента в localStorage для бесшовного переподключения в свою роль */
+function getClientId() {
+  try {
+    let id = localStorage.getItem('upkeep_cid');
+    if (!id) {
+      id = 'c_' + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+      localStorage.setItem('upkeep_cid', id);
+    }
+    return id;
+  } catch (_) {
+    return 'c_' + Math.random().toString(36).slice(2, 12);
+  }
+}
 function wsUrlForRoom(code, mode) {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const qs = mode ? `?mode=${encodeURIComponent(mode)}` : '';
-  return `${proto}//${location.host}/parties/main/${encodeURIComponent(normalizeCode(code))}${qs}`;
+  const params = new URLSearchParams();
+  if (mode) params.set('mode', mode);
+  params.set('cid', getClientId());
+  return `${proto}//${location.host}/parties/main/${encodeURIComponent(normalizeCode(code))}?${params.toString()}`;
 }
 
 function closeNet() {
@@ -2919,6 +2949,187 @@ $('m-new').onclick = () => {
   else if (!netMode) start();
 };
 
+
+/* ============================================================================
+   10. ИНТЕРАКТИВНОЕ ОБУЧЕНИЕ (8 ПОШАГОВЫХ СЦЕНАРИЕВ)
+   ----------------------------------------------------------------------------
+   Знакомит игрока со всеми механиками upkeep на компактном поле 6×6:
+   захват, лесопилки ♣, окружение и улучшение базы (+защита), укрепление,
+   правило связи территорий, бесплатный захват контура, деление базы V уровня
+   без сброса уровня и реликвия «Таран».
+   ============================================================================ */
+let tutActive = false;
+let tutStepIdx = 0;
+
+const TUT_STEPS = [
+  {
+    title: 'Шаг 1 из 8 · Захват клетки',
+    text: 'Нажмите на подсвеченную пустую клетку рядом с вашей базой (1 Р).',
+    target: 2 * 6 + 2, // C3
+    setup() {
+      N = 6; BOTS = 1; PL = 2; STR = ['safe']; NAMES = ['', 'Вы', 'Красный'];
+      document.documentElement.style.setProperty('--p1', 'var(--c1)');
+      document.documentElement.style.setProperty('--p2', 'var(--c2)');
+      g = Array.from({ length: 36 }, () => ({ o: 0, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null }));
+      g[2 * 6 + 1] = { o: 1, base: true, home: 1, def: 0, lvl: 1, tree: false, wall: false, relic: null }; // B3
+      g[1 * 6 + 1].o = 1; g[3 * 6 + 1].o = 1; g[2 * 6 + 0].o = 1;
+      g[4 * 6 + 4] = { o: 2, base: true, home: 2, def: 0, lvl: 1, tree: false, wall: false, relic: null }; // E5
+      g[4 * 6 + 5].o = 2; g[3 * 6 + 4].o = 2;
+      g[2 * 6 + 3].tree = true; // D3
+      g[0 * 6 + 3].wall = true; g[1 * 6 + 3].wall = true;
+      g[1 * 6 + 5].relic = 'ram';
+      activeRelicKeys = ['ram']; totalRelics = 1;
+      rel = [[0,0,0],[0,0,0],[0,0,0]];
+      ap = 10; turn = 1; activeOwner = 1; over = false; playerOut = false; busy = false;
+      buildGrid();
+    }
+  },
+  {
+    title: 'Шаг 2 из 8 · Лесопилка (♣)',
+    text: 'Захватите лесопилку ♣ (1 Р). Она даёт +1 Р/ход, а рядом с базой — ещё +1 бонус синергии.',
+    target: 2 * 6 + 3 // D3
+  },
+  {
+    title: 'Шаг 3 из 8 · Улучшение базы',
+    text: 'Ваша база окружена со всех 4 сторон — теперь её можно улучшить! Нажмите на базу ★ (I → II), уровень и защита вырастут вместе.',
+    target: 2 * 6 + 1 // B3
+  },
+  {
+    title: 'Шаг 4 из 8 · Укрепление клетки',
+    text: 'Нажмите на свою клетку C3, чтобы поставить защиту (+1). А если накопить 10 защиты на лесопилке ♣ — она превратится в базу I уровня!',
+    target: 2 * 6 + 2, // C3
+    after() {
+      // Враг выдвигает «мост» в центр, чтобы показать правило снабжения
+      g[3 * 6 + 3].o = 2; g[3 * 6 + 3].def = 0;
+      g[3 * 6 + 2].o = 2; g[3 * 6 + 2].def = 0;
+      g[2 * 6 + 4].o = 2; g[2 * 6 + 4].def = 0;
+    }
+  },
+  {
+    title: 'Шаг 5 из 8 · Связь территории',
+    text: 'Нажмите на вражескую клетку D4 — она соединяет ветку соперника с его базой. Когда связь оборвётся, отрезанные клетки сами станут ничейными!',
+    target: 3 * 6 + 3 // D4
+  },
+  {
+    title: 'Шаг 6 из 8 · Захват контура (0 Р)',
+    text: 'Вы видите подсвеченную замкнутую область? Нажмите на неё — все клетки внутри контура (включая чужие) перейдут к вам БЕСПЛАТНО!',
+    target: 0 * 6 + 2, // C1 (closed pocket against walls & edges)
+    before() {
+      g[0 * 6 + 1].o = 1; g[1 * 6 + 2].o = 1; g[0 * 6 + 3].wall = true;
+      g[0 * 6 + 2].o = 2; g[0 * 6 + 2].def = 3;
+    }
+  },
+  {
+    title: 'Шаг 7 из 8 · Новая база рядом с V уровнем',
+    text: 'Ваша база улучшена до V уровня! Нажмите на соседнюю свою клетку B2 — построится новая база I (за 1 Р), а уровень V СОХРАНИТСЯ.',
+    target: 1 * 6 + 1, // B2
+    before() {
+      g[2 * 6 + 1].lvl = 5; g[2 * 6 + 1].def = 4;
+      ap = 10;
+    }
+  },
+  {
+    title: 'Шаг 8 из 8 · Реликвии',
+    text: 'Последний шаг! Захватите реликвию «Таран» (⛨) — она уничтожает ВСЮ защиту врага за 1 Р.',
+    target: 1 * 6 + 5, // F2
+    before() {
+      g[1 * 6 + 4].o = 1;
+    }
+  }
+];
+
+function renderTutorial() {
+  const step = TUT_STEPS[tutStepIdx];
+  $('tut-step').textContent = step.title;
+  $('tut-text').textContent = step.text;
+  // Показываем всю доску в обучении без тумана войны для наглядности
+  for (let i = 0; i < g.length; i++) {
+    const t = g[i], c = cells[i];
+    const isTarget = i === step.target;
+    const cls = 'c o' + t.o
+      + (t.wall ? ' wall' : '')
+      + (t.relic ? ' is-relic' : '')
+      + (t.base ? ' is-base' : '')
+      + (t.def > 0 ? ' has-def' : '')
+      + (isTarget ? ' tut-target act' : '');
+    c.b.className = cls;
+    c.m.textContent = t.base ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
+    c.lv.textContent = t.base ? ROM[t.lvl] : '';
+    c.d.textContent = t.def > 0 ? String(t.def) : '';
+    for (const sp of c.rc) sp.textContent = '';
+    c.b.disabled = !isTarget;
+  }
+  renderRelicBar();
+  $('trn').textContent = turn;
+  $('ap').textContent = ap;
+  $('end').disabled = true;
+  $('sc').innerHTML = `<span class="sc-i cur" style="background-color:var(--p1)">${cnt(1)}</span><span class="sc-i pat-safe" style="background-color:var(--p2)">${cnt(2)}</span>`;
+}
+
+function startTutorial() {
+  closeNet();
+  gid++;
+  tutActive = true;
+  tutStepIdx = 0;
+  showNotation = false;
+  showLogs = false;
+  enableRelics = true;
+  $('log-wrap').style.display = 'none';
+  $('tut-box').style.display = '';
+  $('new').style.display = 'none';
+  $('tomenu').style.display = 'none';
+  $('tolobby').style.display = 'none';
+  $('spd').style.display = 'none';
+  $('end').style.display = 'none';
+  TUT_STEPS[0].setup();
+  showScreen('game');
+  $('msg').textContent = 'Следуйте подсказкам обучения.';
+  renderTutorial();
+}
+
+function exitTutorial() {
+  tutActive = false;
+  $('tut-box').style.display = 'none';
+  $('new').style.display = '';
+  $('tomenu').style.display = '';
+  $('spd').style.display = '';
+  $('end').style.display = '';
+  showScreen('menu-home');
+}
+
+function handleTutorialClick(i) {
+  const step = TUT_STEPS[tutStepIdx];
+  if (!step || i !== step.target) return;
+  const r = apply(i, 1).r;
+  if (r === 'strip' || r === 'enclose') pruneDisconnected();
+  playSfx(r === 'enclose' ? 'alchemy' : (r === 'take' && g[i].relic ? 'relic' : r));
+  if (r === 'enclose') spawnPop(i, 'Контур!', '#7cffc8');
+  else if (r === 'up') spawnPop(i, ROM[g[i].lvl], '#fff');
+  else if (r === 'split') spawnPop(i, 'База I!', '#ffe07d');
+  if (step.after) step.after();
+  tutStepIdx++;
+  if (tutStepIdx >= TUT_STEPS.length) {
+    playSfx('win');
+    $('tut-step').textContent = 'Обучение пройдено!';
+    $('tut-text').textContent = 'Отлично! Вы познакомились со всеми механиками upkeep. Нажмите «Выйти», чтобы сыграть партию.';
+    for (const c of cells) { c.b.classList.remove('tut-target'); c.b.disabled = true; }
+    $('msg').textContent = 'Поздравляем с прохождением обучения!';
+    return;
+  }
+  const next = TUT_STEPS[tutStepIdx];
+  if (next.before) next.before();
+  renderTutorial();
+}
+
+// Перехватываем клик в обучении
+const _tutPrevAct = act;
+act = function(i) {
+  if (tutActive) { handleTutorialClick(i); return null; }
+  return _tutPrevAct(i);
+};
+
+$('go-tut').onclick = startTutorial;
+$('tut-exit').onclick = exitTutorial;
 </script>
 </body>
 </html>
