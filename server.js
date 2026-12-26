@@ -494,8 +494,8 @@ class UpkeepRoom {
       }
       const srcBase = this.findMaxBaseNeighbor(i, who);
       if (srcBase !== -1) {
-        // Уровень 5 исходной базы НЕ сбрасывается!
-        t.base = true; t.lvl = 1; t.def = 0;
+        // Уровень 5 исходной базы И защита целевой клетки сохраняются!
+        t.base = true; t.lvl = 1;
         return { r: 'split', src: srcBase };
       }
       if (t.tree && this.hasRelic(who, 'flask')) {
@@ -613,9 +613,8 @@ class UpkeepRoom {
             if (s < Q.fth) continue;
           }
         } else if (this.findMaxBaseNeighbor(j, who) !== -1) {
-          // Деление базы V уровня БЕЗ сброса уровня исходной базы — золотой буст экономики!
-          // Универсал активно плодит кластеры баз ради синергии, пока базы в безопасности.
-          s = Q.split + adjSyn * 3.8 - t.def * 0.4 - (baseThreat ? 4.5 : 0) + Math.random() * 0.35;
+          // Деление базы V уровня БЕЗ сброса уровня и С сохранением защиты целевой клетки!
+          s = Q.split + adjSyn * 3.8 + Math.min(2, t.def * 0.35) - (baseThreat ? 4.5 : 0) + Math.random() * 0.35;
           if (s < Q.splitMin) continue;
         } else if (t.tree && this.hasRelic(who, 'flask')) {
           s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;

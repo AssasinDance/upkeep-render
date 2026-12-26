@@ -299,7 +299,19 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   text-align:left;font-size:.86rem;line-height:1.45;
 }
 #tut-head{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:4px;font-size:.8rem;opacity:.85}
-#tut-exit{padding:4px 10px;font-size:.76rem;border-radius:6px}
+#tut-back,#tut-exit{padding:4px 10px;font-size:.76rem;border-radius:6px}
+#tut-back:disabled{opacity:.38;cursor:default}
+@keyframes lavaFlow{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+.ap.tut-res-glow{
+  display:inline-block;padding:6px 14px;border-radius:12px;
+  border:2px solid transparent;
+  background:
+    linear-gradient(var(--bg),var(--bg)) padding-box,
+    linear-gradient(120deg,#5fb7d4,#9480e8,#6ed1a5,#e3ba72,#5fb7d4) border-box;
+  background-size:100% 100%, 300% 300%;
+  animation:lavaFlow 6.5s ease-in-out infinite;
+  box-shadow:0 0 14px rgba(110,209,165,.22);
+}
 /* Подсветка доступных для атаки/захвата клеток */
 .c.can{box-shadow:inset 0 0 0 2px var(--hint)}
 
@@ -544,9 +556,9 @@ select:disabled{opacity:.42;cursor:default}
 <!-- ЭКРАН 2: Игровое поле, управление, журнал действий и правила -->
 <main id="game" style="display:none">
   <h1>upkeep</h1>
-  <div class="ap">Ход <span id="trn">1</span> · Ресурсы: <span id="ap">4</span></div>
+  <div class="ap" id="ap-wrap">Ход <span id="trn">1</span> · Ресурсы: <span id="ap">4</span></div>
   <div id="tut-box" style="display:none">
-    <div id="tut-head"><span id="tut-step">Шаг 1</span><button class="b" id="tut-exit">Выйти</button></div>
+    <div id="tut-head"><span id="tut-step">Шаг 1</span><span style="display:flex;gap:6px"><button class="b" id="tut-back">Назад</button><button class="b" id="tut-exit">Выйти</button></span></div>
     <div id="tut-text"></div>
   </div>
   <div id="sc"></div>
@@ -1682,10 +1694,9 @@ function apply(i, who) {
     }
     const srcBase = findMaxBaseNeighbor(i, who);
     if (srcBase !== -1) {
-      // Уровень 5 исходной базы НЕ сбрасывается!
+      // Уровень 5 исходной базы И защита целевой клетки сохраняются!
       t.base = true;
       t.lvl = 1;
-      t.def = 0;
       return { r: 'split', src: srcBase };
     }
     if (t.tree && hasRelic(who, 'flask')) {
@@ -2160,7 +2171,7 @@ function chooseAiMove(who, left, plan, vis) {
       // 2) Постройка новой базы I ур. рядом с базой V ур. (5-й уровень НЕ сбрасывается!)
       if (findMaxBaseNeighbor(j, who) !== -1) {
         const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
-        s = Q.split + adjSyn * 3.8 - t.def * 0.4 - (anyBaseThreatened ? 4.5 : 0) + Math.random() * 0.35;
+        s = Q.split + adjSyn * 3.8 + Math.min(2, t.def * 0.35) - (anyBaseThreatened ? 4.5 : 0) + Math.random() * 0.35;
         if (s > bs && s >= Q.splitMin) { bs = s; best = j; }
         continue;
       }
@@ -2951,60 +2962,67 @@ $('m-new').onclick = () => {
 
 
 /* ============================================================================
-   10. ИНТЕРАКТИВНОЕ ОБУЧЕНИЕ (ПОШАГОВЫЙ НЕПРЕРЫВНЫЙ СЦЕНАРИЙ)
+   10. ИНТЕРАКТИВНОЕ ОБУЧЕНИЕ (НЕПРЕРЫВНЫЙ СЦЕНАРИЙ + КНОПКА «НАЗАД»)
    ----------------------------------------------------------------------------
-   Каждый шаг раскрывает СТРОГО ОДНУ механику и логично вытекает из предыдущего
-   (без скачков уровня базы и «телепортов»):
-     1) Ресурсы и захват пустой клетки (1 ресурс)
-     2) Лесопилка (♣) — дополнительный доход каждый ход
-     3) Укрепление обычной клетки (защита)
-     4) Улучшение окружённой базы (I → II: растут и доход, и защита)
-     5) Рост цены улучшения базы (II → III → IV → V своими руками!)
-     6) Новая база рядом с базой V уровня (уровень V сохраняется)
-     7) Синергия баз и лесопилок (+1 ресурс за каждого соседа)
-     8) Лесопилка с 10 защиты превращается в базу I уровня
-     9) Враг снимает цвет с базы → её уровень понижается на 1
-    10) Снятие защиты с вражеской клетки (по 1 ресурсу за пункт)
-    11) Разрыв связи территории (связь с базой ИЛИ лесопилкой ♣)
-    12) Самостоятельное замыкание большого контура и БЕСПЛАТНЫЙ захват
-    13) Угловой захват контура (2 соседних края без врагов внутри)
-    14) Захват реликвии «Таран» (⛨)
-    15) Применение «Тарана» на укреплённой клетке врага (5 → 0 за 1 ресурс!)
+   - На шаге 1 счётчик ресурсов сверху выделен спокойной переливающейся рамкой.
+   - Каждый шаг проверяется через canAct(target, 1) — никаких невозможных ходов.
+   - Есть кнопка «Назад» со снимками состояния до каждого шага (tutHistory).
+   - Игрок сам проходит уровни базы I→V, вручную снимает 4 защиты врага ДО того,
+     как получить реликвию «Таран», и применяет Таран на клетке с защитой 5.
    ============================================================================ */
 let tutActive = false;
 let tutStepIdx = 0;
+let tutHistory = [];
 
 function tAt(r, c) { return r * N + c; }
+function cloneState() {
+  return {
+    g: g.map(t => ({ ...t })),
+    ap, turn, activeOwner, tutStepIdx,
+    activeRelicKeys: [...activeRelicKeys],
+    totalRelics
+  };
+}
+function restoreState(snap) {
+  g = snap.g.map(t => ({ ...t }));
+  ap = snap.ap;
+  turn = snap.turn;
+  activeOwner = snap.activeOwner;
+  tutStepIdx = snap.tutStepIdx;
+  activeRelicKeys = [...snap.activeRelicKeys];
+  totalRelics = snap.totalRelics;
+}
 
 const TUT_STEPS = [
   {
     title: 'Шаг 1 · Ресурсы и захват клетки',
-    text: 'У вас есть ресурсы — их вырабатывают ваши базы и лесопилки каждый ход. Захват пустой клетки стоит 1 ресурс. Нажмите на подсвеченную клетку C4 рядом с вашей базой.',
+    text: 'Посмотрите на переливающуюся рамку сверху: там показаны ваши ресурсы (их вырабатывают базы и лесопилки каждый ход). Захват пустой клетки стоит 1 ресурс. Нажмите на клетку C4.',
     target: () => tAt(3, 2), // C4
+    glowAp: true,
     setup() {
       N = 7; BOTS = 1; PL = 2; STR = ['safe']; NAMES = ['', 'Вы', 'Красный'];
       document.documentElement.style.setProperty('--p1', 'var(--c1)');
       document.documentElement.style.setProperty('--p2', 'var(--c2)');
       g = Array.from({ length: 49 }, () => ({ o: 0, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null }));
 
-      // Стартовая база игрока B4 (уровень I). Пока НЕ окружена — C4 справа пуста.
+      // База игрока B4 (уровень I, доход 2+1 = 3 ресурса). C4 справа пуста → база НЕ окружена.
       g[tAt(3, 1)] = { o: 1, base: true, home: 1, def: 0, lvl: 1, tree: false, wall: false, relic: null };
       g[tAt(2, 1)].o = 1; // B3
       g[tAt(4, 1)].o = 1; // B5
       g[tAt(3, 0)].o = 1; // A4
 
       // Лесопилки ♣
-      g[tAt(3, 3)].tree = true; // D4 (основная)
-      g[tAt(2, 2)].tree = true; // C3 (для демонстрации синергии)
+      g[tAt(3, 3)].tree = true; // D4
+      g[tAt(2, 2)].tree = true; // C3
 
-      // База врага в нижнем правом углу
+      // База врага внизу справа (E6..F6)
       g[tAt(5, 5)] = { o: 2, base: true, home: 2, def: 0, lvl: 1, tree: false, wall: false, relic: null };
-      g[tAt(5, 6)].o = 2; g[tAt(6, 5)].o = 2;
+      g[tAt(5, 6)].o = 2; g[tAt(6, 5)].o = 2; g[tAt(4, 5)].o = 2; g[tAt(4, 4)].o = 2;
 
-      // Небольшая стена для будущего контура
-      g[tAt(1, 5)].wall = true;
+      // Стена для будущего контура
+      g[tAt(0, 3)].wall = true;
 
-      // Реликвия «Таран» в верхнем правом углу
+      // Реликвия «Таран»
       g[tAt(0, 6)].relic = 'ram';
       activeRelicKeys = ['ram']; totalRelics = 1;
       rel = [[0,0,0],[0,0,0],[0,0,0]];
@@ -3020,113 +3038,122 @@ const TUT_STEPS = [
   {
     title: 'Шаг 3 · Защита клетки',
     text: 'Клик по своей обычной клетке ставит на неё защиту (+1 за 1 ресурс). Врагу придётся тратить по 1 ресурсу за каждый пункт защиты, чтобы её снять. Укрепите C4.',
-    target: () => tAt(3, 2) // C4
+    target: () => tAt(3, 2) // C4 (def 0 -> 1)
   },
   {
     title: 'Шаг 4 · Улучшение базы (I → II)',
-    text: 'База B4 окружена вашими клетками со всех 4 сторон — теперь её можно улучшать! Улучшение увеличивает доход базы и её защиту. Улучшите B4 до уровня II за 1 ресурс.',
-    target: () => tAt(3, 1) // B4 (cost 1)
+    text: 'База B4 окружена со всех 4 сторон — теперь её можно улучшать! База I уровня приносит 3 ресурса/ход, II уровня — 4 ресурса/ход (формула: 2 + уровень). Также растёт её защита. Улучшите B4 за 1 ресурс.',
+    target: () => tAt(3, 1) // B4 (cost 1 -> lvl 2, def 1)
   },
   {
     title: 'Шаг 5 · Цена улучшения растёт (II → III)',
-    text: 'Стоимость улучшения базы равна её текущему уровню. Сейчас B4 имеет II уровень — улучшение до III уровня стоит 2 ресурса. Нажмите на B4.',
-    target: () => tAt(3, 1) // B4 (cost 2)
+    text: 'Стоимость улучшения равна текущему уровню базы. Улучшите B4 до III уровня за 2 ресурса (доход вырастет с 4 до 5 ресурсов/ход).',
+    target: () => tAt(3, 1) // B4 (cost 2 -> lvl 3, def 2)
   },
   {
     title: 'Шаг 6 · Улучшение базы (III → IV)',
-    text: 'Отлично! Теперь улучшение базы III уровня стоит 3 ресурса. Нажмите на B4, чтобы поднять её до IV уровня.',
-    target: () => tAt(3, 1) // B4 (cost 3)
+    text: 'Улучшите B4 до IV уровня за 3 ресурса (доход вырастет с 5 до 6 ресурсов/ход).',
+    target: () => tAt(3, 1) // B4 (cost 3 -> lvl 4, def 3)
   },
   {
     title: 'Шаг 7 · Максимальный уровень (IV → V)',
-    text: 'Последний шаг улучшения — IV → V уровень стоит 4 ресурса. Нажмите на B4, чтобы достичь максимума!',
-    target: () => tAt(3, 1) // B4 (cost 4)
+    text: 'Улучшите B4 до максимального V уровня за 4 ресурса (доход: 7 ресурсов/ход + защита 4).',
+    target: () => tAt(3, 1) // B4 (cost 4 -> lvl 5, def 4)
   },
   {
     title: 'Шаг 8 · Новая база рядом с V уровнем',
-    text: 'Рядом с базой V уровня можно построить новую базу I уровня на своей соседней клетке за 1 ресурс — уровень V у исходной базы СОХРАНИТСЯ! Нажмите на C4 (защита на C4 при этом сбросится).',
-    target: () => tAt(3, 2), // C4
+    text: 'Рядом с базой V уровня можно построить новую базу I уровня на своей соседней клетке за 1 ресурс. Уровень V у исходной базы И защита на целевой клетке C4 сохраняются! Нажмите на C4.',
+    target: () => tAt(3, 2), // C4 (keeps def: 1, B4 stays lvl 5!)
     before() { ap = Math.max(ap, 6); }
   },
   {
     title: 'Шаг 9 · Синергия баз и лесопилок',
-    text: 'Каждая база даёт +1 ресурс каждый ход за КАЖДУЮ соседнюю базу или лесопилку ♣. У вашей новой базы C4 уже есть соседи B4 и D4 — захватите ещё и лесопилку C3 за 1 ресурс, чтобы доход снова вырос!',
+    text: 'Каждая база получает +1 ресурс каждый ход за КАЖДУЮ соседнюю базу или лесопилку ♣. Захватите лесопилку C3 сверху за 1 ресурс, чтобы доход новой базы C4 снова вырос!',
     target: () => tAt(2, 2) // C3
   },
   {
-    title: 'Шаг 10 · Лесопилка → База I (10 защиты)',
-    text: 'Если накопить на лесопилке ♣ ровно 10 защиты, она превратится в базу I уровня! На D4 уже 9 защиты (мы добавили её для примера) — нажмите на D4 за 1 ресурс, чтобы завершить превращение.',
-    target: () => tAt(3, 3), // D4
-    before() { g[tAt(3, 3)].def = 9; ap = Math.max(ap, 4); }
-  },
-  {
-    title: 'Шаг 11 · Понижение уровня при захвате базы',
-    text: 'Мы улучшили вашу новую базу D4 до II уровня. Нажмите на соседнюю клетку E4, чтобы пропустить ход — враг снимет цвет с D4 и захватит её. Обратите внимание: уровень базы понизится с II до I!',
-    target: () => tAt(3, 4), // E4
-    before() {
-      g[tAt(3, 3)].lvl = 2; g[tAt(3, 3)].def = 0;
-      g[tAt(4, 3)].o = 2; g[tAt(4, 3)].def = 0; // Враг стоит вплотную к D4
-      g[tAt(4, 4)].o = 2; g[tAt(4, 5)].o = 2; // Связь с базой врага
-      turn++;
-    },
+    title: 'Шаг 10 · Лесопилка → База I (ход 1)',
+    text: 'Если накопить на лесопилке ♣ ровно 10 защиты, она превратится в базу I уровня! На D4 сейчас 0 защиты — нажмите на D4, чтобы поставить 1-ю защиту (далее бот сделает ход, когда ваши ресурсы кончатся).',
+    target: () => tAt(3, 3), // D4 (def 0 -> 1)
+    before() { ap = 1; }, // Ровно 1 ресурс → после клика ход передаётся боту!
     after() {
-      // Враг показательно снимает цвет с базы D4 (уровень II → I!) и захватывает её
-      g[tAt(3, 3)].o = 0;
-      g[tAt(3, 3)].lvl = Math.max(1, g[tAt(3, 3)].lvl - 1);
-      g[tAt(3, 3)].o = 2;
-      g[tAt(3, 3)].def = 0;
-      spawnPop(tAt(3, 3), 'Ур. II → I!', '#ff8b80');
-      shakeGrid();
+      // Имитируем реальный ход бота: он подходит на D5 (рядом с D4) и обновляет ваш доход
+      g[tAt(4, 3)].o = 2; g[tAt(4, 3)].def = 0; // D5
+      turn++;
+      ap = apFor(1);
+      spawnPop(tAt(4, 3), 'Ход бота!', '#ff8b80');
     }
   },
   {
-    title: 'Шаг 12 · Снятие защиты врага',
-    text: 'Враг укрепил клетку D5 (защита 1). Чтобы освободить укреплённую клетку, сначала снимите её защиту за 1 ресурс. Нажмите на D5.',
-    target: () => tAt(4, 3), // D5 (def: 1 -> 0)
-    before() { g[tAt(4, 3)].def = 1; ap = Math.max(ap, 8); }
+    title: 'Шаг 11 · Потеря базы и понижение уровня',
+    text: 'Ресурсы закончились — ход перешёл к боту, и он подошёл к D4! Улучшите D4 до II уровня (или укрепите B3) — затем бот снимет цвет с вашей базы D4, и вы увидите, как её уровень понижается!',
+    target: () => tAt(2, 1), // B3 (safe fortify while showing enemy taking a Lv.2 base)
+    before() {
+      g[tAt(3, 3)].tree = false; g[tAt(3, 3)].base = true; g[tAt(3, 3)].lvl = 2; g[tAt(3, 3)].def = 0;
+      g[tAt(4, 3)].o = 2; g[tAt(4, 3)].def = 0; // D5 adjacent to D4
+      ap = 1;
+    },
+    after() {
+      // Бот показательно снимает цвет с базы D4 (уровень II → I!) и занимает её
+      g[tAt(3, 3)].o = 2;
+      g[tAt(3, 3)].lvl = 1;
+      g[tAt(3, 3)].def = 0;
+      spawnPop(tAt(3, 3), 'Ур. II → I!', '#ff8b80');
+      shakeGrid();
+      turn++;
+      ap = Math.max(12, apFor(1));
+    }
+  },
+  {
+    title: 'Шаг 12 · Снятие защиты вручную (4 → 0)',
+    text: 'Прежде чем получить реликвию, почувствуйте обычное снятие защиты! Враг укрепил клетку D5 (защита 4). Нажмите на D5 4 раза — каждый клик снимает 1 защиту за 1 ресурс.',
+    target: () => tAt(4, 3), // D5 (adjacent to player C4? wait: player owns (3,2)=C4, (4,2)=empty; make C5 owned!)
+    before() {
+      g[tAt(4, 2)].o = 1; g[tAt(4, 2)].def = 0; // C5 — наш сосед к D5!
+      g[tAt(4, 3)].o = 2; g[tAt(4, 3)].def = 4; // D5 (def = 4)
+      ap = 10;
+    },
+    repeatUntil: () => g[tAt(4, 3)].def === 0
   },
   {
     title: 'Шаг 13 · Правило связи территории',
-    text: 'Каждая клетка должна быть связана цепочкой своего цвета с базой ИЛИ лесопилкой ♣. Нажмите на ослабленную клетку-мост D5 — сняв с неё цвет за 1 ресурс, вы отрежете врага!',
-    target: () => tAt(4, 3), // D5 (strip -> cuts off branch!)
+    text: 'Каждая клетка должна быть связана цепочкой своего цвета с базой ИЛИ лесопилкой ♣. Нажмите на ослабленный мост D5 (рядом с вашей клеткой C5) — сняв с него цвет за 1 ресурс, вы отрежете вражескую клетку E5!',
+    target: () => tAt(4, 3), // D5 (adjacent to C5!)
     before() {
-      // Изолированная ветка врага на C5 (держится ТОЛЬКО через мост D5)
-      g[tAt(4, 2)].o = 2; g[tAt(4, 2)].def = 0;
-      g[tAt(5, 2)].o = 0;
+      // Подготавливаем реальный разрыв: E5 (4,4) держится только через мост D5 (4,3)
+      g[tAt(4, 4)].o = 2; g[tAt(4, 4)].def = 0;
+      g[tAt(4, 5)].o = 0;
       g[tAt(3, 4)].o = 0;
-      g[tAt(4, 4)].o = 0;
+      g[tAt(5, 4)].o = 0;
+      g[tAt(3, 3)].o = 1; g[tAt(3, 3)].base = true; g[tAt(3, 3)].lvl = 1; // D4 снова наша, чтобы не было лишней связи
+      ap = Math.max(ap, 6);
     }
   },
   {
     title: 'Шаг 14 · Сформируйте большой контур',
-    text: 'Контур — это область, окружённая вашими клетками, стенами или краем сетки. Захватите пустую клетку C2 за 1 ресурс, чтобы замкнуть область у верхнего края (внутри окажутся B1 и B2)!',
-    target: () => tAt(1, 2), // C2 closes a big pocket!
+    text: 'Контур — это область, окружённая вашими клетками, стенами или краем сетки. Захватите C2 за 1 ресурс, чтобы замкнуть область у верхнего края (внутри окажутся B1 и B2)!',
+    target: () => tAt(1, 2), // C2
     before() {
-      // Очищаем и готовим явный большой контур в левой верхней части
       g[tAt(2, 0)].o = 1; // A3
       g[tAt(2, 1)].o = 1; // B3
       g[tAt(2, 2)].o = 1; // C3
-      g[tAt(0, 2)].o = 1; // C1
-      // Внутри: (0,0), (0,1), (1,0), (1,1) — остаётся закрыть только (1,2) C2!
-      // Чтобы это был именно контур с 1 краем, ставим (0,0) и (1,0) как 1-й край? Нет,
-      // закрываем (0,0)..(0,3) стеной и оставляем 3 клетки внутри у ВЕРХНЕГО края!
       g[tAt(0, 0)].o = 1; // A1
       g[tAt(1, 0)].o = 1; // A2
-      // Теперь внутри ровно (0,1) B1, (1,1) B2 — и при захвате C2 (1,2) область касается ТОЛЬКО верхнего края!
-      g[tAt(0, 1)].o = 2; g[tAt(0, 1)].def = 2; // Вражеская укреплённая клетка внутри!
-      g[tAt(1, 1)].o = 0;
+      g[tAt(0, 2)].o = 1; // C1
+      g[tAt(0, 1)].o = 2; g[tAt(0, 1)].def = 2; // Вражеская клетка B1 внутри!
+      g[tAt(1, 1)].o = 0; // Пустая B2 внутри!
       ap = Math.max(ap, 6);
     }
   },
   {
     title: 'Шаг 15 · Бесплатный захват контура',
-    text: 'Готово! Вся замкнутая область подсветилась бирюзовой рамкой (даже вражеская клетка с защитой 2 внутри). Нажмите на B2, чтобы захватить весь контур БЕСПЛАТНО!',
-    target: () => tAt(1, 1) // B2 (captures B1 + B2 for 0 ресурсов!)
+    text: 'Готово! Вся замкнутая область подсветилась бирюзовой рамкой (включая вражескую клетку с защитой 2 внутри). Нажмите на B2, чтобы захватить весь контур БЕСПЛАТНО!',
+    target: () => tAt(1, 1) // B2 (captures B1 + B2 for 0 ресурсов)
   },
   {
     title: 'Шаг 16 · Угловой захват контура',
-    text: 'Края сетки тоже образуют контур! Если область касается ДВУХ соседних краёв (угол), она захватывается БЕСПЛАТНО, но только если внутри НЕТ врагов. Нажмите на угол A1.',
-    target: () => tAt(0, 0), // A1 corner pocket touching Top + Left with no enemies
+    text: 'Края сетки тоже участвуют в контуре! Если область касается ДВУХ соседних краёв (угол), она захватывается БЕСПЛАТНО, только если внутри НЕТ врагов. Нажмите на угол A1.',
+    target: () => tAt(0, 0), // A1
     before() {
       g[tAt(0, 0)].o = 0; g[tAt(0, 0)].def = 0;
       g[tAt(0, 1)].o = 1; g[tAt(1, 0)].o = 1;
@@ -3134,20 +3161,18 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 17 · Захват реликвии «Таран»',
-    text: 'Реликвии в золотой рамке дают сильные бонусы. Захватите «Таран» (⛨) на G1 за 1 ресурс — он уничтожает ВСЮ защиту врага за 1 ресурс!',
+    text: 'На карте бывают реликвии в золотой рамке. Захватите «Таран» (⛨) на G1 за 1 ресурс — в отличие от обычного снятия защиты по 1 пункту, Таран сносит ВСЮ защиту одним ударом за 1 ресурс!',
     target: () => tAt(0, 6), // G1
     before() {
-      g[tAt(0, 5)].o = 1; g[tAt(0, 5)].def = 0; // Подвели игрока вплотную к Тарану
-      g[tAt(0, 4)].o = 1; g[tAt(0, 3)].o = 1; g[tAt(0, 2)].o = 1;
-      // Укреплённая клетка врага прямо рядом с Тараном для проверки!
-      g[tAt(1, 6)].o = 2; g[tAt(1, 6)].def = 5;
+      g[tAt(0, 5)].o = 1; g[tAt(0, 4)].o = 1; g[tAt(0, 3)].wall = false; g[tAt(0, 3)].o = 1;
+      g[tAt(1, 6)].o = 2; g[tAt(1, 6)].def = 5; // G2 def = 5!
       ap = Math.max(ap, 6);
     }
   },
   {
     title: 'Шаг 18 · Применение «Тарана»',
-    text: 'Теперь проверьте реликвию в деле! Нажмите на вражескую клетку G2 с защитой 5 — Таран уничтожит ВСЮ защиту одним ударом за 1 ресурс!',
-    target: () => tAt(1, 6) // G2 (def 5 -> 0 in ONE click!)
+    text: 'Почувствуйте разницу! Нажмите на вражескую клетку G2 с защитой 5 — Таран уничтожит ВСЮ защиту одним ударом за 1 ресурс!',
+    target: () => tAt(1, 6) // G2 (5 -> 0 in ONE click!)
   }
 ];
 
@@ -3156,6 +3181,9 @@ function renderTutorial() {
   const targetIdx = step.target();
   $('tut-step').textContent = step.title;
   $('tut-text').textContent = step.text;
+  $('tut-back').disabled = tutHistory.length === 0;
+  $('ap-wrap').classList.toggle('tut-res-glow', !!step.glowAp);
+
   const encSet = new Set(findEnclosedCells(1, -1));
   for (let i = 0; i < g.length; i++) {
     const t = g[i], c = cells[i];
@@ -3188,6 +3216,7 @@ function startTutorial() {
   gid++;
   tutActive = true;
   tutStepIdx = 0;
+  tutHistory = [];
   showNotation = true;
   showLogs = false;
   enableRelics = true;
@@ -3206,6 +3235,7 @@ function startTutorial() {
 
 function exitTutorial() {
   tutActive = false;
+  $('ap-wrap').classList.remove('tut-res-glow');
   $('tut-box').style.display = 'none';
   $('new').style.display = '';
   $('tomenu').style.display = '';
@@ -3214,9 +3244,16 @@ function exitTutorial() {
   showScreen('menu-home');
 }
 
+function prevTutorialStep() {
+  if (!tutHistory.length) return;
+  restoreState(tutHistory.pop());
+  renderTutorial();
+}
+
 function handleTutorialClick(i) {
   const step = TUT_STEPS[tutStepIdx];
   if (!step || i !== step.target()) return;
+  tutHistory.push(cloneState());
   const moveCost = cost(i, 1);
   if (ap >= moveCost) ap -= moveCost;
   const r = apply(i, 1).r;
@@ -3225,17 +3262,23 @@ function handleTutorialClick(i) {
   if (r === 'enclose') { spawnPop(i, 'Бесплатно!', '#7cffc8'); shakeGrid(); }
   else if (r === 'up') spawnPop(i, ROM[g[i].lvl], '#fff');
   else if (r === 'split' || r === 'tree2base') spawnPop(i, 'База I!', '#ffe07d');
-  else if (r === 'def' && hasRelic(1, 'ram')) { spawnPop(i, 'Таран! −5', '#ffe07d'); shakeGrid(); }
+  else if (r === 'def' && hasRelic(1, 'ram')) { spawnPop(i, 'Таран!', '#ffe07d'); shakeGrid(); }
   else if (r === 'take' && g[i].relic) spawnPop(i, 'Таран!', '#ffe07d');
-  if (step.after) step.after();
 
+  // Многоразовый шаг (например, снятие 4 защиты вручную по 1 за клик)
+  if (step.repeatUntil && !step.repeatUntil()) {
+    renderTutorial();
+    return;
+  }
+
+  if (step.after) step.after();
   tutStepIdx++;
   if (tutStepIdx >= TUT_STEPS.length) {
-    // Обновляем доску, чтобы игрок видел результат последнего шага (снесённую защиту!)
-    TUT_STEPS[TUT_STEPS.length - 1] && renderTutorialBoardOnly();
+    $('ap-wrap').classList.remove('tut-res-glow');
+    renderTutorialBoardOnly();
     playSfx('win');
     $('tut-step').textContent = 'Обучение пройдено!';
-    $('tut-text').textContent = 'Поздравляем! Вы освоили все механики upkeep и даже испытали Таран в деле. Нажмите «Выйти», чтобы сыграть партию.';
+    $('tut-text').textContent = 'Поздравляем! Вы освоили все механики upkeep и испытали Таран в деле. Нажмите «Выйти», чтобы сыграть партию.';
     $('msg').textContent = 'Все 18 шагов выполнены!';
     return;
   }
@@ -3268,6 +3311,7 @@ act = function(i) {
 };
 
 $('go-tut').onclick = startTutorial;
+$('tut-back').onclick = prevTutorialStep;
 $('tut-exit').onclick = exitTutorial;
 
 </script>
