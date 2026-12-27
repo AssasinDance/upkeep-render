@@ -520,6 +520,9 @@ select:disabled{opacity:.42;cursor:default}
       <option value="12">12 × 12</option>
       <option value="14">14 × 14</option>
       <option value="16">16 × 16</option>
+      <option value="32">32 × 32</option>
+      <option value="64">64 × 64</option>
+      <option value="128">128 × 128</option>
     </select>
   </div>
   <div class="opt">
@@ -576,6 +579,9 @@ select:disabled{opacity:.42;cursor:default}
       <option value="12">12 × 12</option>
       <option value="14">14 × 14</option>
       <option value="16">16 × 16</option>
+      <option value="32">32 × 32</option>
+      <option value="64">64 × 64</option>
+      <option value="128">128 × 128</option>
     </select>
   </div>
   <div class="opt">
@@ -1136,15 +1142,22 @@ function buildGrid() {
   const el = $('grid');
   el.innerHTML = '';
   cells = [];
+  const frag = document.createDocumentFragment();
+  el.onclick = e => {
+    const btn = e.target.closest('button.c');
+    if (!btn || btn.disabled) return;
+    const idx = +btn.dataset.i;
+    if (Number.isInteger(idx)) act(idx);
+  };
 
   // Адаптивные размеры шрифтов, отступов и скруглений под плотность поля
-  const axW = N >= 12 ? '18px' : '22px';
-  const gap = N >= 14 ? '2px' : N >= 10 ? '3px' : '4px';
-  const fs = N <= 6 ? '1.35rem' : N <= 8 ? '1.15rem' : N <= 10 ? '.95rem' : N <= 12 ? '.8rem' : N <= 14 ? '.68rem' : '.58rem';
-  const lfs = N <= 8 ? '.58rem' : N <= 10 ? '.5rem' : N <= 12 ? '.44rem' : '.38rem';
-  const dfs = N <= 8 ? '.68rem' : N <= 12 ? '.54rem' : '.44rem';
-  const afs = N <= 10 ? '.72rem' : '.62rem';
-  const rad = N <= 10 ? '6px' : '4px';
+  const axW = N >= 32 ? '14px' : N >= 12 ? '18px' : '22px';
+  const gap = N >= 32 ? '0px' : N >= 14 ? '2px' : N >= 10 ? '3px' : '4px';
+  const fs = N <= 6 ? '1.35rem' : N <= 8 ? '1.15rem' : N <= 10 ? '.95rem' : N <= 12 ? '.8rem' : N <= 14 ? '.68rem' : N <= 16 ? '.58rem' : N <= 32 ? '.32rem' : '.16rem';
+  const lfs = N <= 8 ? '.58rem' : N <= 10 ? '.5rem' : N <= 12 ? '.44rem' : N <= 16 ? '.38rem' : '.2rem';
+  const dfs = N <= 8 ? '.68rem' : N <= 12 ? '.54rem' : N <= 16 ? '.44rem' : '.22rem';
+  const afs = N <= 10 ? '.72rem' : N <= 16 ? '.62rem' : '.38rem';
+  const rad = N <= 10 ? '6px' : N <= 16 ? '4px' : '1px';
 
   // Расширяем контейнер игры с учётом правой панели реликвий
   $('game').style.maxWidth = N >= 14 ? '680px' : '580px';
@@ -1163,14 +1176,14 @@ function buildGrid() {
     // Пустой левый верхний угол на пересечении осей
     const corner = document.createElement('div');
     corner.className = 'ax ax-corner';
-    el.appendChild(corner);
+    frag.appendChild(corner);
 
     // Верхняя ось: буквы столбцов (A, B, C, ...)
     for (let c = 0; c < N; c++) {
       const colLbl = document.createElement('div');
       colLbl.className = 'ax ax-col';
       colLbl.textContent = String.fromCharCode(65 + c);
-      el.appendChild(colLbl);
+      frag.appendChild(colLbl);
     }
   }
 
@@ -1180,7 +1193,7 @@ function buildGrid() {
       const rowLbl = document.createElement('div');
       rowLbl.className = 'ax ax-row';
       rowLbl.textContent = String(r + 1);
-      el.appendChild(rowLbl);
+      frag.appendChild(rowLbl);
     }
 
     for (let c = 0; c < N; c++) {
@@ -1198,16 +1211,12 @@ function buildGrid() {
         return sp;
       });
       b.append(m, lv, d, ...rc);
-      // Зажатие клетки повторяет действие (апгрейд базы, укрепление или снятие защиты)
-      b.onpointerup = stopHold;
-      b.onpointerleave = stopHold;
-      b.onpointercancel = stopHold;
-      // Правая кнопка мыши: тратит до 10 Р на защиту/снятие защиты или
-      // улучшает базу настолько высоко, насколько хватает текущих ресурсов
-      el.appendChild(b);
+      b.dataset.i = String(i);
+      frag.appendChild(b);
       cells.push({ b, m, lv, d, rc });
     }
   }
+  el.appendChild(frag);
 }
 
 /* Запускает короткую анимацию пульсации и рамки на клетке последнего хода. */
@@ -1399,21 +1408,39 @@ function start() {
     }
     return seen.size === free.length;
   };
-  for (let w = 0; w < wc; w++) {
-    const cand = [...g.keys()].filter(j => !g[j].base && !g[j].wall);
-    const wt = cand.map(j => {
-      const a = nb(j).filter(x => g[x].wall).length;
-      return a ? 1 + 10 * a * a : 1; // Чем больше соседних стен, тем выше шанс «приклеиться»
-    });
-    let placed = false;
-    while (cand.length && !placed) {
-      let r = Math.random() * wt.reduce((s, x) => s + x, 0), p = 0;
-      while (p < cand.length - 1 && r >= wt[p]) { r -= wt[p]; p++; }
-      const j = cand[p];
-      g[j].wall = true;
-      if (conn()) placed = true;
-      else { g[j].wall = false; cand.splice(p, 1); wt.splice(p, 1); }
+  if (N <= 16) {
+    for (let w = 0; w < wc; w++) {
+      const cand = [...g.keys()].filter(j => !g[j].base && !g[j].wall);
+      const wt = cand.map(j => {
+        const a = nb(j).filter(x => g[x].wall).length;
+        return a ? 1 + 10 * a * a : 1; // Чем больше соседних стен, тем выше шанс «приклеиться»
+      });
+      let placed = false;
+      while (cand.length && !placed) {
+        let r = Math.random() * wt.reduce((s, x) => s + x, 0), p = 0;
+        while (p < cand.length - 1 && r >= wt[p]) { r -= wt[p]; p++; }
+        const j = cand[p];
+        g[j].wall = true;
+        if (conn()) placed = true;
+        else { g[j].wall = false; cand.splice(p, 1); wt.splice(p, 1); }
+      }
     }
+  } else {
+    // Для 32×32, 64×64, 128×128 быстро ставим стены без BFS на каждую клетку
+    let placed = 0, tries = 0;
+    while (placed < wc && tries < wc * 4) {
+      tries++;
+      const j = (Math.random() * g.length) | 0;
+      if (g[j].base || g[j].wall) continue;
+      g[j].wall = true; placed++;
+    }
+    const startFree = g.findIndex(t => t.base) >= 0 ? g.findIndex(t => t.base) : g.findIndex(t => !t.wall);
+    const seen = new Uint8Array(g.length);
+    const q = [startFree]; seen[startFree] = 1;
+    for (let hq = 0; hq < q.length; hq++) {
+      for (const y of nb(q[hq])) if (!g[y].wall && !seen[y]) { seen[y] = 1; q.push(y); }
+    }
+    for (let i = 0; i < g.length; i++) if (!g[i].wall && !seen[i]) g[i].wall = true;
   }
 
   // Расстановка ресурсных клеток ♣ вдали от баз и друг от друга
@@ -1474,15 +1501,14 @@ function start() {
   rel = Array.from({ length: PL + 1 }, (_, a) =>
     Array.from({ length: PL + 1 }, (_, b) => (a > 0 && b > 0 && a !== b) ? (Math.random() * 26 | 0) : 0)
   );
+  turn = 1;
   turnOrder = window.UpkeepShared.shuffle(Array.from({ length: PL }, (_, k) => k + 1));
   turnPos = 0;
   activeOwner = turnOrder[0];
   ap = apFor(activeOwner) + firstTurnBonus(activeOwner);
   over = false;
   playerOut = false;
-  busy = false;
-  turn = 1;
-  activeOwner = 1;
+  busy = activeOwner !== 1;
   lastIdx = -1;
   logs = [];
   totalLogs = 0;
@@ -1501,11 +1527,17 @@ function start() {
 
   $('rules').innerHTML =
     '<b>Доход:</b> 1 + (2 + ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
-`<b>Действия:</b> ЛКМ — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I за 1 Р (V сохраняется); ♣ с 10 защиты → база I. Зажатие/ПКМ — массово.<br>` +
-    `<b>Правила:</b> выделенный контур захватывается кликом бесплатно (0 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка${totalRelics > 1 ? ` или все реликвии (${totalRelics})` : ''}.`;
+`<b>Действия:</b> клик — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I за 1 Р (V сохраняется); ♣ с 10 защиты → база I (защита сохраняется). Снизу — множитель ×1..×50 и площадь 1×1..7×7.<br>` +
+    `<b>Правила:</b> выделенный контур без врагов захватывается бесплатно (0 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка или лидер по клеткам после ${window.UpkeepShared.MAX_ROUNDS} раундов.`;
 
-  $('msg').textContent = 'Ваш ход.';
-  render();
+  if (activeOwner === 1) {
+    $('msg').textContent = 'Ваш ход.';
+    render();
+  } else {
+    $('msg').textContent = `Первым ходит: ${NAMES[activeOwner]}…`;
+    render();
+    runLocalBotsUntilPlayer(gid);
+  }
 }
 
 /* ============================================================================
@@ -2061,6 +2093,59 @@ function aiTurn(who, done) {
 /* Завершает ход игрока и запускает последовательность ходов всех живых ботов.
    Если игрок выбыл (playerOut === true), боты автоматически начинают следующий
    раунд до тех пор, пока не останется один победитель. */
+function runLocalBotsUntilPlayer(id) {
+  const next = () => {
+    if (id !== gid || over) return;
+    const who = activeOwner;
+    if (who === 1 && !playerOut) {
+      busy = false;
+      let note = '';
+      if (!g.some(t => t.base && t.o === 1)) {
+        note = ' У вас не осталось баз — доход только с территории и ♣.';
+      } else if (!g.some(t => t.base && t.home === 1 && t.o === 1)) {
+        note = ' Ваша стартовая база потеряна.';
+      }
+      $('msg').textContent = 'Ваш ход.' + note;
+      render();
+      return;
+    }
+    busy = true;
+    $('msg').textContent = `Ход: ${NAMES[who]}…`;
+    render();
+    aiTurn(who, () => {
+      if (id !== gid || over) return;
+      if (check()) { render(); return; }
+      advanceLocalTurnOrder(id, next);
+    });
+  };
+  next();
+}
+
+function advanceLocalTurnOrder(id, cb) {
+  if (!turnOrder.length || turnOrder.length !== PL) {
+    turnOrder = Array.from({ length: PL }, (_, k) => k + 1);
+    turnPos = Math.max(0, turnOrder.indexOf(activeOwner));
+  }
+  for (let step = 0; step < PL; step++) {
+    turnPos++;
+    if (turnPos >= PL) {
+      turnPos = 0;
+      turn++;
+      recordScores();
+      decayRelations();
+      penalizeLeader();
+      if (check()) { render(); return; }
+    }
+    const cand = turnOrder[turnPos];
+    if (cnt(cand) > 0) {
+      activeOwner = cand;
+      ap = apFor(activeOwner) + firstTurnBonus(activeOwner);
+      setTimeout(cb, SPEEDS[spdIdx].round);
+      return;
+    }
+  }
+}
+
 function endTurn() {
   if (netMode) {
     if (netWs && netWs.readyState === 1 && !over && !busy && !playerOut) {
@@ -2072,57 +2157,10 @@ function endTurn() {
   stopHold();
   busy = true;
   render();
-
   const id = gid;
-  const order = bots();
-  let k = 0;
-
-  const next = () => {
-    if (id !== gid || over) return;
-    while (k < order.length && cnt(order[k]) === 0) k++;
-
-    if (k >= order.length) {
-      turn++;
-      recordScores();   // Сохраняем срез счёта для итогового графика
-      decayRelations(); // Отрицательные отношения затухают на +1 за каждый раунд
-      penalizeLeader(); // Отношение всех остальных к единоличному лидеру падает на -5
-      // Если игрок выбыл — продолжаем крутить раунды между ботами
-      if (playerOut) {
-        k = 0;
-        setTimeout(next, SPEEDS[spdIdx].round);
-        return;
-      }
-      busy = false;
-      activeOwner = 1;
-      ap = apFor(1);
-      if (!over) {
-        let note = '';
-        if (!g.some(t => t.base && t.o === 1)) {
-          note = ' У вас не осталось баз — доход только с территории и ♣.';
-        } else if (!g.some(t => t.base && t.home === 1 && t.o === 1)) {
-          note = ' Ваша стартовая база потеряна.';
-        }
-        $('msg').textContent = 'Ваш ход.' + note;
-      }
-      render();
-      return;
-    }
-
-    const who = order[k++];
-    activeOwner = who;
-    $('msg').textContent = (playerOut ? 'Наблюдение · ' : '') + 'Ход: ' + NAMES[who].toLowerCase() + '…';
-    render();
-    aiTurn(who, next);
-  };
-
-  next();
+  advanceLocalTurnOrder(id, () => runLocalBotsUntilPlayer(id));
 }
 
-/* ============================================================================
-   8. ИНИЦИАЛИЗАЦИЯ ГЛАВНОГО МЕНЮ И ОБРАБОТЧИКИ КНОПОК
-   ============================================================================ */
-
-/* Рисует палитру выбора цвета игрока в главном меню (число цветов = число участников). */
 const colsEl = $('cols');
 function buildCols() {
   colsEl.innerHTML = '';

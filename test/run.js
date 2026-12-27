@@ -78,9 +78,11 @@ vm.runInContext(srvSrc.slice(roomStart, roomEnd) + '\nthis.UpkeepRoom = UpkeepRo
   ];
   rr.startMatch();
   rr.totalRelics = 3;
-  rr.g[0].o = 1; rr.g[0].relic = 'knife';
-  rr.g[1].o = 1; rr.g[1].relic = 'ram';
-  rr.g[2].o = 1; rr.g[2].relic = 'wall';
+  // Ставим реликвии на пустые клетки, чтобы случайно не перезаписать базу игрока 2
+  const empties = rr.g.map((c, idx) => (!c.base && !c.wall ? idx : -1)).filter(idx => idx >= 0);
+  rr.g[empties[0]].o = 1; rr.g[empties[0]].relic = 'knife';
+  rr.g[empties[1]].o = 1; rr.g[empties[1]].relic = 'ram';
+  rr.g[empties[2]].o = 1; rr.g[empties[2]].relic = 'wall';
   assert.equal(rr.checkWinner(), false);
   rr.turn = 10;
   assert.equal(rr.checkWinner(), false);
@@ -242,13 +244,19 @@ Math.random = _origRandom;
   ];
   rr.startMatch();
   assert.deepEqual([...rr.turnOrder].sort(), [1, 2], 'turnOrder должен содержать всех игроков');
-  rr.g[0] = { o: 1, base: false, def: 9, lvl: 0, tree: true, wall: false, relic: null };
-  const res = rr.applyAction(0, 1);
+  const eIdx = rr.g.findIndex(c => !c.base && !c.wall);
+  rr.g[eIdx] = { o: 1, base: false, def: 9, lvl: 0, tree: true, wall: false, relic: null };
+  const res = rr.applyAction(eIdx, 1);
   assert.equal(res.r, 'tree2base');
-  assert.equal(rr.g[0].base, true);
-  assert.equal(rr.g[0].def, 10, 'Защита при превращении лесопилки в базу НЕ должна сбрасываться');
+  assert.equal(rr.g[eIdx].base, true);
+  assert.equal(rr.g[eIdx].def, 10, 'Защита при превращении лесопилки в базу НЕ должна сбрасываться');
   const mv = rr.pickBotMove(rr.activeOwner, rr.ap, null, rr.getVisibleSet(rr.activeOwner));
   assert.ok(mv && Number.isInteger(mv.cell) && Number.isInteger(mv.cost), 'pickBotMove должен возвращать { cell, cost }');
 }
+
+
+assert.ok(htmlSrc.includes("el.onclick = e =>"), 'В buildGrid должен быть делегированный обработчик клика el.onclick');
+assert.ok(htmlSrc.includes('<option value="128">128 × 128</option>'), 'Должна быть опция 128×128');
+assert.ok(srvSrc.includes('msg.N <= 128'), 'Сервер должен принимать сетки до 128×128');
 
 console.log('ALL_TESTS_PASSED', JSON.stringify(wins));

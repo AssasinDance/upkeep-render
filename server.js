@@ -317,17 +317,36 @@ class UpkeepRoom {
       }
       return seen.size === free.length;
     };
-    for (let w = 0; w < wc; w++) {
-      const cand = [...this.g.keys()].filter(j => !this.g[j].base && !this.g[j].wall);
-      const wt = cand.map(j => { const a = this.nb(j).filter(x => this.g[x].wall).length; return a ? 1 + 10 * a * a : 1; });
-      let placed = false;
-      while (cand.length && !placed) {
-        let r = Math.random() * wt.reduce((s, x) => s + x, 0), p = 0;
-        while (p < cand.length - 1 && r >= wt[p]) { r -= wt[p]; p++; }
-        const j = cand[p]; this.g[j].wall = true;
-        if (conn()) placed = true;
-        else { this.g[j].wall = false; cand.splice(p, 1); wt.splice(p, 1); }
+    if (N <= 16) {
+      for (let w = 0; w < wc; w++) {
+        const cand = [...this.g.keys()].filter(j => !this.g[j].base && !this.g[j].wall);
+        const wt = cand.map(j => { const a = this.nb(j).filter(x => this.g[x].wall).length; return a ? 1 + 10 * a * a : 1; });
+        let placed = false;
+        while (cand.length && !placed) {
+          let r = Math.random() * wt.reduce((s, x) => s + x, 0), p = 0;
+          while (p < cand.length - 1 && r >= wt[p]) { r -= wt[p]; p++; }
+          const j = cand[p]; this.g[j].wall = true;
+          if (conn()) placed = true;
+          else { this.g[j].wall = false; cand.splice(p, 1); wt.splice(p, 1); }
+        }
       }
+    } else {
+      // Для больших сеток (32×32, 64×64, 128×128) быстро ставим стены без BFS на каждую стену,
+      // а затем одним проходом открываем любые отрезанные клетки.
+      let placed = 0, tries = 0;
+      while (placed < wc && tries < wc * 4) {
+        tries++;
+        const j = (Math.random() * this.g.length) | 0;
+        if (this.g[j].base || this.g[j].wall) continue;
+        this.g[j].wall = true; placed++;
+      }
+      const startFree = this.g.findIndex(t => t.base) >= 0 ? this.g.findIndex(t => t.base) : this.g.findIndex(t => !t.wall);
+      const seen = new Uint8Array(this.g.length);
+      const q = [startFree]; seen[startFree] = 1;
+      for (let h = 0; h < q.length; h++) {
+        for (const y of this.nb(q[h])) if (!this.g[y].wall && !seen[y]) { seen[y] = 1; q.push(y); }
+      }
+      for (let i = 0; i < this.g.length; i++) if (!this.g[i].wall && !seen[i]) this.g[i].wall = true;
     }
 
     const tc = Math.round(Math.sqrt(N * N));
@@ -837,7 +856,7 @@ class UpkeepRoom {
     };
 
     if (msg.type === 'configure' && isHost && !this.started) {
-      if (Number.isInteger(msg.N) && msg.N >= 5 && msg.N <= 16) this.N = msg.N;
+      if (Number.isInteger(msg.N) && msg.N >= 5 && msg.N <= 128) this.N = msg.N;
       if (typeof msg.enableRelics === 'boolean') this.enableRelics = msg.enableRelics;
       if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8 && msg.slots.every(x => x && typeof x === 'object' && !Array.isArray(x))) {
         const nextSlots = msg.slots.map((s, idx) => {
