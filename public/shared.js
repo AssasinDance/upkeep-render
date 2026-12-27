@@ -470,7 +470,9 @@
         const adjSyn = nbs.filter(k => g[k].base || g[k].tree).length;
         if (t.base) {
           if (t.lvl < MAXL) {
-            s = Q.up - t.lvl * 0.4 + adjSyn * 0.85 - (anyBaseThreatened ? 3.0 : 0) + Math.random() * 0.35;
+            // На больших картах (и после снижения базового дохода до ур. базы) выше приоритет апгрейда до V
+            const mapBaseBoost = N >= 16 ? 3.2 : N >= 12 ? 1.8 : 0.8;
+            s = Q.up + mapBaseBoost - t.lvl * 0.32 + adjSyn * 1.15 - (anyBaseThreatened ? 2.4 : 0) + Math.random() * 0.35;
             if (s < 0.6) continue;
           } else {
             const adjEB = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
@@ -479,7 +481,9 @@
             if (s < Q.fth) continue;
           }
         } else if (findMaxBaseNeighbor(j, who) !== -1) {
-          s = Q.split + adjSyn * 3.8 + Math.min(2, t.def * 0.35) - (anyBaseThreatened ? 4.5 : 0) + Math.random() * 0.35;
+          // Бесплатная база I рядом с V уровнем (0 Р): высокий приоритет расширения сети баз
+          const mapSplitBoost = N >= 16 ? 4.0 : N >= 12 ? 2.4 : 1.2;
+          s = Q.split + mapSplitBoost + adjSyn * 4.2 + Math.min(2.5, t.def * 0.4) - (anyBaseThreatened ? 3.5 : 0) + Math.random() * 0.35;
           if (s < Q.splitMin) continue;
         } else if (t.tree && hasRelic(who, 'flask')) {
           s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;

@@ -173,8 +173,11 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 /* Обёртка игрового поля и вертикальной панели реликвий справа */
 #board-row{display:flex;align-items:flex-start;justify-content:center;gap:10px;width:100%}
 #grid-viewport{
+  /* Небольшая рамка края сетки в стиле клеток-препятствий */
   position:relative;flex:1;min-width:0;overflow:hidden;border-radius:10px;
-  touch-action:none;
+  padding:4px;touch-action:none;
+  background:repeating-linear-gradient(45deg,rgba(128,128,120,.32) 0 2px,transparent 2px 7px);
+  border:1px solid var(--border);
 }
 #grid-viewport.can-pan{cursor:grab}
 #grid-viewport.is-panning{cursor:grabbing}
@@ -211,7 +214,13 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   opacity:1;border-color:#fff;transform:translateY(-1px);
   box-shadow:0 0 0 2px rgba(255,255,255,.35),0 4px 10px rgba(0,0,0,.25);
 }
-.m-1{background:#2d7dd2}.m-10{background:#2f9a58}.m-30{background:#d48806}.m-50{background:#cf3a3a}
+.m-1{background:#2d7dd2}.m-5{background:#2f9a58}.m-10{background:#d48806}.m-30{background:#cf3a3a}
+.mode-row{grid-template-columns:1fr 1fr!important}
+.mode-btn{display:flex;align-items:center;justify-content:center;gap:6px;padding:7px 8px;background:var(--panel);color:var(--fg);border-color:var(--border)}
+.mode-btn.active{border-color:#36d99a;box-shadow:0 0 0 2px rgba(54,217,154,.35);background:rgba(54,217,154,.12)}
+.mode-btn svg{width:20px;height:20px;display:block}
+.c.rect-a{box-shadow:inset 0 0 0 3px #ffe07d,0 0 8px rgba(255,224,125,.65)!important;z-index:6}
+.c.rect-prev{box-shadow:inset 0 0 0 2px #36d99a!important;filter:brightness(1.12);z-index:4}
 .a-btn{background:var(--panel);color:var(--fg);border-color:var(--border)}
 .a-btn.active{border-color:#36d99a;box-shadow:0 0 0 2px rgba(54,217,154,.35)}
 #play-wrap{width:100%}
@@ -643,15 +652,24 @@ select:disabled{opacity:.42;cursor:default}
     <div id="click-tools">
   <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
     <button class="tbtn m-1 active" data-mult="1">×1</button>
+    <button class="tbtn m-5" data-mult="5">×5</button>
     <button class="tbtn m-10" data-mult="10">×10</button>
     <button class="tbtn m-30" data-mult="30">×30</button>
-    <button class="tbtn m-50" data-mult="50">×50</button>
   </div>
-  <div class="tool-row" id="area-bar" aria-label="Площадь действия">
-    <button class="tbtn a-btn active" data-area="1">1×1</button>
-    <button class="tbtn a-btn" data-area="3">3×3</button>
-    <button class="tbtn a-btn" data-area="5">5×5</button>
-    <button class="tbtn a-btn" data-area="7">7×7</button>
+  <div class="tool-row mode-row" id="mode-bar" aria-label="Режим клика">
+    <button class="tbtn mode-btn active" data-mode="classic" title="Классический клик по одной клетке">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="2"/>
+        <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+      </svg>
+    </button>
+    <button class="tbtn mode-btn" data-mode="rect" title="Выбор области: первый угол → второй угол">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.5" stroke-linejoin="round">
+        <rect x="4" y="5" width="16" height="14" rx="2"/>
+        <circle cx="5.5" cy="6.5" r="2.3" fill="#ffe07d" stroke="currentColor" stroke-width="1.2"/>
+        <circle cx="18.5" cy="17.5" r="2.3" fill="#36d99a" stroke="currentColor" stroke-width="1.2"/>
+      </svg>
+    </button>
   </div>
     </div>
   </div>
@@ -705,7 +723,7 @@ let N = 8;        // Размер стороны квадратной сетки
 let BOTS = 3;     // Число компьютерных соперников (1..7)
 let PL = 4;
 let turnOrder = [], turnPos = 0;
-let actionMult = 1, actionArea = 1;       // Общее число участников (1 игрок + BOTS)
+let actionMult = 1, clickMode = 'classic', rectStart = -1, rectHover = -1;       // Общее число участников (1 игрок + BOTS)
 let STR = [];     // Массив ключей стратегий для каждого бота: STR[o - 2]
 
 // Читаемые названия цветов, соответствующие CSS-переменным --c1..--c8
@@ -1157,10 +1175,33 @@ function buildGrid() {
   cells = [];
   const frag = document.createDocumentFragment();
   el.onclick = e => {
-    const btn = e.target.closest('button.c');
+    let btn = e.target.closest && e.target.closest('button.c');
+    if (!btn && typeof e.clientX === 'number' && cells.length) {
+      // Если клик попал в узкий зазор между клетками — выбираем ближайшую клетку поля
+      let bestDist = Infinity, bestBtn = null;
+      for (let k = 0; k < cells.length; k++) {
+        const cb = cells[k].b;
+        const rc = cb.getBoundingClientRect ? cb.getBoundingClientRect() : null;
+        if (!rc) break;
+        const dx = e.clientX - (rc.left + rc.width / 2);
+        const dy = e.clientY - (rc.top + rc.height / 2);
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestDist) { bestDist = d2; bestBtn = cb; }
+      }
+      if (bestBtn && bestDist <= 40 * 40) btn = bestBtn;
+    }
     if (!btn || btn.disabled) return;
     const idx = +btn.dataset.i;
     if (Number.isInteger(idx)) act(idx);
+  };
+  el.onpointermove = e => {
+    if (tutActive || clickMode !== 'rect' || rectStart === -1) return;
+    const btn = e.target.closest && e.target.closest('button.c');
+    const idx = btn ? +btn.dataset.i : -1;
+    if (Number.isInteger(idx) && idx >= 0 && idx !== rectHover) {
+      rectHover = idx;
+      if (typeof renderRectPreview === 'function') renderRectPreview();
+    }
   };
 
   // Адаптивные размеры шрифтов, отступов и скруглений под плотность поля
@@ -1440,21 +1481,21 @@ function start() {
       }
     }
   } else {
-    // Для больших карт (N > 16) формируем связные хребты и кластеры препятствий (85% прирастают к соседям)
-    const wallFrontier = [];
-    let placed = 0, tries = 0;
-    while (placed < wc && tries < wc * 6) {
-      tries++;
-      let j = -1;
-      if (wallFrontier.length && Math.random() < 0.85) {
-        j = wallFrontier[(Math.random() * wallFrontier.length) | 0];
-      } else {
-        j = (Math.random() * g.length) | 0;
-      }
-      if (j < 0 || g[j].base || g[j].wall) continue;
-      g[j].wall = true; placed++;
-      for (const y of nb(j)) {
-        if (!g[y].base && !g[y].wall) wallFrontier.push(y);
+    // Для больших карт (N > 16) строим протяжённые линейные хребты вместо округлых куч
+    const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    let placed = 0, ridges = 0;
+    while (placed < wc && ridges < wc) {
+      ridges++;
+      let r = (Math.random() * N) | 0, c = (Math.random() * N) | 0;
+      let dIdx = (Math.random() * 4) | 0;
+      const len = 6 + ((Math.random() * Math.max(8, Math.floor(N * 0.5))) | 0);
+      for (let step = 0; step < len && placed < wc; step++) {
+        if (r < 0 || r >= N || c < 0 || c >= N) break;
+        const idx = r * N + c;
+        if (!g[idx].base && !g[idx].wall) { g[idx].wall = true; placed++; }
+        if (Math.random() < 0.22) dIdx = (dIdx + (Math.random() < 0.5 ? 1 : 3)) & 3;
+        r += dirs[dIdx][0];
+        c += dirs[dIdx][1];
       }
     }
     const startFree = g.findIndex(t => t.base) >= 0 ? g.findIndex(t => t.base) : g.findIndex(t => !t.wall);
@@ -1550,7 +1591,7 @@ function start() {
 
   $('rules').innerHTML =
     '<b>Доход:</b> 1 + (ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
-`<b>Действия:</b> клик — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I бесплатно (0 Р, ставится и автоматически при апе до V); ♣ с 10 защиты → база I (защита сохраняется). Снизу — множитель ×1..×50 и площадь 1×1..7×7.<br>` +
+`<b>Действия:</b> клик — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I бесплатно (0 Р, ставится и автоматически при апе до V); ♣ с 10 защиты → база I (защита сохраняется). Снизу — множитель ×1..×30 и режим выбора области (2 клика).<br>` +
     `<b>Правила:</b> выделенный контур без врагов захватывается бесплатно (0 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка или лидер по клеткам после ${window.UpkeepShared.MAX_ROUNDS} раундов.`;
 
   if (activeOwner === 1) {
@@ -1907,7 +1948,7 @@ function rightClickAct(i) {
     for (let k = 0; k < tries && rem >= 1; k++) {
       const c = cost(i, netYou);
       if (c > rem) break;
-      netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult, area: actionArea }));
+      netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult }));
       rem -= c;
       if (t.o !== netYou && t.o !== 0 && k >= (t.def || 0)) break;
     }
@@ -1940,7 +1981,7 @@ function rightClickAct(i) {
 function act(i) {
   if (netMode) {
     if (netWs && netWs.readyState === 1 && !over && !busy && !playerOut) {
-      netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult, area: actionArea }));
+      netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult }));
     }
     return null;
   }
@@ -1953,8 +1994,18 @@ function act(i) {
   if (!canAct(i, 1)) return;
   const c = cost(i, 1);
   if (c > ap) {
+    // Если доступных действий больше не осталось — сразу завершаем ход, вместо тупикового сообщения
+    if (![...g.keys()].some(j => canAct(j, 1) && cost(j, 1) <= ap)) {
+      stopHold();
+      const id = gid, tTurn = turn;
+      $('msg').textContent = 'Ресурсы закончились — ход переходит сопернику…';
+      setTimeout(() => {
+        if (id === gid && turn === tTurn && activeOwner === 1 && !over && !busy && !playerOut) endTurn();
+      }, 250);
+      return null;
+    }
     $('msg').textContent = 'Не хватает ресурсов (нужно ' + c + ').';
-    return;
+    return null;
   }
 
   const prevOwner = g[i].o;
@@ -2679,7 +2730,7 @@ let _origAct = act;
 act = function(i) {
   if (netMode && netWs && netWs.readyState === 1) {
     if (over || busy || playerOut) return null;
-    netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult, area: actionArea }));
+    netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult }));
     return null;
   }
   return _origAct(i);
@@ -2920,8 +2971,8 @@ const TUT_STEPS = [
     target: () => tAt(2, 2) // C3
   },
   {
-    title: 'Шаг 12 · Кнопки множителя (×1 / ×10 / ×30 / ×50)',
-    text: 'Под полем есть кнопки выбора, сколько ресурсов тратить за один клик: ×1, ×10, ×30 и ×50 (а ниже — площадь 1×1..7×7). Сейчас у вас 2 ресурса — нажмите на D4, чтобы влить оба.',
+    title: 'Шаг 12 · Кнопки множителя (×1 / ×5 / ×10 / ×30)',
+    text: 'Под полем есть кнопки выбора, сколько ресурсов тратить за один клик: ×1, ×5, ×10 и ×30 (и переключатель режима: классический или выбор области 2 кликами). Сейчас у вас 2 ресурса — нажмите на D4, чтобы влить оба.',
     target: () => tAt(3, 3), // D4 (def: 0 -> 2, ap -> 0 -> ход бота!)
     repeatUntil: () => ap === 0,
     // Бот честно: снимает 2 защиты с D4, снимает цвет с D4, ЗАХВАТЫВАЕТ D4,
@@ -3216,36 +3267,85 @@ document.querySelectorAll('#mult-bar .tbtn').forEach(btn => {
     document.querySelectorAll('#mult-bar .tbtn').forEach(b => b.classList.toggle('active', b === btn));
   };
 });
-document.querySelectorAll('#area-bar .tbtn').forEach(btn => {
+function clearRectSelect() {
+  rectStart = -1; rectHover = -1;
+  for (let k = 0; k < cells.length; k++) {
+    cells[k].b.classList.remove('rect-a', 'rect-prev');
+  }
+}
+function renderRectPreview() {
+  for (let k = 0; k < cells.length; k++) {
+    cells[k].b.classList.remove('rect-a', 'rect-prev');
+  }
+  if (clickMode !== 'rect' || rectStart === -1 || rectStart >= cells.length) return;
+  cells[rectStart].b.classList.add('rect-a');
+  const end = rectHover >= 0 && rectHover < cells.length ? rectHover : rectStart;
+  const r1 = Math.min(rectStart / N | 0, end / N | 0), r2 = Math.max(rectStart / N | 0, end / N | 0);
+  const c1 = Math.min(rectStart % N, end % N), c2 = Math.max(rectStart % N, end % N);
+  for (let rr = r1; rr <= r2; rr++) {
+    for (let cc = c1; cc <= c2; cc++) {
+      const idx = rr * N + cc;
+      if (idx !== rectStart && cells[idx]) cells[idx].b.classList.add('rect-prev');
+    }
+  }
+}
+
+document.querySelectorAll('#mode-bar .mode-btn').forEach(btn => {
   btn.onclick = () => {
-    actionArea = +btn.dataset.area || 1;
-    document.querySelectorAll('#area-bar .tbtn').forEach(b => b.classList.toggle('active', b === btn));
+    clickMode = btn.dataset.mode === 'rect' ? 'rect' : 'classic';
+    clearRectSelect();
+    document.querySelectorAll('#mode-bar .mode-btn').forEach(b => b.classList.toggle('active', b === btn));
   };
 });
 
-/* --- Обёртка над локальным act() для поддержки множителя и площади --- */
+/* --- Обёртка над act() для поддержки множителя ×1/×5/×10/×30 и выделения прямоугольника (2 клика) --- */
 const _baseSingleAct = _origAct;
+const _netPrevAct = act;
+act = function(i) {
+  if (tutActive) return handleTutorialClick(i);
+  if (over || busy || playerOut) return null;
+  if (clickMode === 'rect') {
+    if (rectStart === -1) {
+      rectStart = i; rectHover = i;
+      renderRectPreview();
+      $('msg').textContent = 'Выберите вторую клетку области.';
+      return null;
+    }
+    const a = rectStart, b = i;
+    clearRectSelect();
+    if (netMode && netWs && netWs.readyState === 1) {
+      netWs.send(JSON.stringify({ type: 'act', cell: b, mult: actionMult, rect: [a, b] }));
+      return null;
+    }
+    const r1 = Math.min(a / N | 0, b / N | 0), r2 = Math.max(a / N | 0, b / N | 0);
+    const c1 = Math.min(a % N, b % N), c2 = Math.max(a % N, b % N);
+    const targets = [];
+    for (let rr = r1; rr <= r2; rr++) {
+      for (let cc = c1; cc <= c2; cc++) targets.push(rr * N + cc);
+    }
+    let lastR = null;
+    for (let pass = 0; pass < actionMult && !over && !busy && !playerOut; pass++) {
+      let any = false;
+      for (const idx of targets) {
+        if (over || busy || playerOut) break;
+        const r = _baseSingleAct(idx);
+        if (r) { lastR = r; any = true; }
+      }
+      if (!any) break;
+    }
+    return lastR;
+  }
+  return _netPrevAct(i);
+};
+
 _origAct = function(center) {
   if (tutActive) return _baseSingleAct(center);
-  if (actionMult === 1 && actionArea === 1) return _baseSingleAct(center);
-  const half = (actionArea - 1) >> 1;
-  const cr = center / N | 0, cc = center % N;
-  const targets = [];
-  for (let dr = -half; dr <= half; dr++) {
-    for (let dc = -half; dc <= half; dc++) {
-      const rr = cr + dr, ccc = cc + dc;
-      if (rr >= 0 && rr < N && ccc >= 0 && ccc < N) targets.push(rr * N + ccc);
-    }
-  }
+  if (actionMult === 1) return _baseSingleAct(center);
   let lastR = null;
   for (let pass = 0; pass < actionMult && !over && !busy && !playerOut; pass++) {
-    let any = false;
-    for (const idx of targets) {
-      if (over || busy || playerOut) break;
-      const r = _baseSingleAct(idx);
-      if (r) { lastR = r; any = true; }
-    }
-    if (!any) break;
+    const r = _baseSingleAct(center);
+    if (!r) break;
+    lastR = r;
   }
   return lastR;
 };

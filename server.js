@@ -332,23 +332,25 @@ class UpkeepRoom {
         }
       }
     } else {
-      // Для больших карт (N > 16) формируем связные хребты и кластеры препятствий:
-      // 85% новых стен прирастают к уже существующим стенам, образуя естественные коридоры.
-      const wallFrontier = [];
-      let placed = 0, tries = 0;
-      while (placed < wc && tries < wc * 6) {
-        tries++;
-        let j = -1;
-        if (wallFrontier.length && Math.random() < 0.85) {
-          j = wallFrontier[(Math.random() * wallFrontier.length) | 0];
-        } else {
-          j = (Math.random() * this.g.length) | 0;
-        }
-        if (j < 0 || this.g[j].base || this.g[j].wall) continue;
-        this.g[j].wall = true;
-        placed++;
-        for (const y of this.nb(j)) {
-          if (!this.g[y].base && !this.g[y].wall) wallFrontier.push(y);
+      // Для больших карт (N > 16) строим протяжённые линейные хребты вместо округлых куч:
+      // случайный луч длиной 6–18 клеток с редкими поворотами на 90° и проходами между хребтами.
+      const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      let placed = 0, ridges = 0;
+      while (placed < wc && ridges < wc) {
+        ridges++;
+        let r = (Math.random() * N) | 0, c = (Math.random() * N) | 0;
+        let dIdx = (Math.random() * 4) | 0;
+        const len = 6 + ((Math.random() * Math.max(8, Math.floor(N * 0.5))) | 0);
+        for (let step = 0; step < len && placed < wc; step++) {
+          if (r < 0 || r >= N || c < 0 || c >= N) break;
+          const idx = r * N + c;
+          if (!this.g[idx].base && !this.g[idx].wall) {
+            this.g[idx].wall = true;
+            placed++;
+          }
+          if (Math.random() < 0.22) dIdx = (dIdx + (Math.random() < 0.5 ? 1 : 3)) & 3;
+          r += dirs[dIdx][0];
+          c += dirs[dIdx][1];
         }
       }
       const startFree = this.g.findIndex(t => t.base) >= 0 ? this.g.findIndex(t => t.base) : this.g.findIndex(t => !t.wall);
@@ -952,16 +954,18 @@ class UpkeepRoom {
       if (!Number.isInteger(msg.cell)) return;
       const center = msg.cell;
       if (center < 0 || center >= this.g.length) return;
-      const mult = [1, 10, 30, 50].includes(msg.mult) ? msg.mult : 1;
-      const area = [1, 3, 5, 7].includes(msg.area) ? msg.area : 1;
-      const half = (area - 1) >> 1;
-      const cr = center / this.N | 0, cc = center % this.N;
+      const mult = [1, 5, 10, 30].includes(msg.mult) ? msg.mult : 1;
       const targets = [];
-      for (let dr = -half; dr <= half; dr++) {
-        for (let dc = -half; dc <= half; dc++) {
-          const rr = cr + dr, ccc = cc + dc;
-          if (rr >= 0 && rr < this.N && ccc >= 0 && ccc < this.N) targets.push(rr * this.N + ccc);
+      if (Array.isArray(msg.rect) && msg.rect.length === 2 && Number.isInteger(msg.rect[0]) && Number.isInteger(msg.rect[1])) {
+        const a = Math.max(0, Math.min(this.g.length - 1, msg.rect[0]));
+        const b = Math.max(0, Math.min(this.g.length - 1, msg.rect[1]));
+        const r1 = Math.min(a / this.N | 0, b / this.N | 0), r2 = Math.max(a / this.N | 0, b / this.N | 0);
+        const c1 = Math.min(a % this.N, b % this.N), c2 = Math.max(a % this.N, b % this.N);
+        for (let rr = r1; rr <= r2; rr++) {
+          for (let ccc = c1; ccc <= c2; ccc++) targets.push(rr * this.N + ccc);
         }
+      } else {
+        targets.push(center);
       }
       let didAny = false, lastChanged = center;
       for (let pass = 0; pass < mult && !this.over; pass++) {
