@@ -693,7 +693,9 @@ select:disabled{opacity:.42;cursor:default}
 
 let N = 8;        // Размер стороны квадратной сетки (N × N клеток)
 let BOTS = 3;     // Число компьютерных соперников (1..7)
-let PL = 4;       // Общее число участников (1 игрок + BOTS)
+let PL = 4;
+let turnOrder = [], turnPos = 0;
+let actionMult = 1, actionArea = 1;       // Общее число участников (1 игрок + BOTS)
 let STR = [];     // Массив ключей стратегий для каждого бота: STR[o - 2]
 
 // Читаемые названия цветов, соответствующие CSS-переменным --c1..--c8
@@ -1313,8 +1315,9 @@ function render() {
   $('trn').textContent = turn;
   $('ap').textContent = playerOut ? 'выбыли (наблюдение)' : `${ap} (доход ${apFor(1)})`;
   $('end').disabled = over || busy || playerOut;
-  // Иконки счёта идут строго в порядке хода: 1 (игрок), 2, 3, ... PL (боты).
-  $('sc').innerHTML = Array.from({ length: PL }, (_, k) => k + 1)
+  // Иконки счёта идут строго в реальном случайном порядке ходов (turnOrder).
+  const _soloOrder = (Array.isArray(turnOrder) && turnOrder.length === PL) ? turnOrder : Array.from({ length: PL }, (_, k) => k + 1);
+  $('sc').innerHTML = _soloOrder
     .map(o => {
       const n = cnt(o);
       const strat = o >= 2 ? STR[o - 2] : '';
@@ -1909,7 +1912,7 @@ function rightClickAct(i) {
 function act(i) {
   if (netMode) {
     if (netWs && netWs.readyState === 1 && !over && !busy && !playerOut) {
-      netWs.send(JSON.stringify({ type: 'act', cell: i }));
+      netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult, area: actionArea }));
     }
     return null;
   }
@@ -2625,7 +2628,8 @@ function renderNetBoard(st) {
   $('trn').textContent = turn;
   $('ap').textContent = playerOut ? 'выбыли' : (st.activeOwner === st.you ? `${ap} (доход ${st.income})` : 'ход соперника');
   $('end').disabled = over || st.activeOwner !== st.you || playerOut;
-  $('sc').innerHTML = Array.from({ length: PL }, (_, k) => k + 1).map(o => {
+  const _netOrder = (Array.isArray(st.turnOrder) && st.turnOrder.length === PL) ? st.turnOrder : Array.from({ length: PL }, (_, k) => k + 1);
+  $('sc').innerHTML = _netOrder.map(o => {
     const n = st.scores[o] || 0;
     const stratKey = st.strats[o] || '';
     const strat = stratKey ? ' pat-' + stratKey : '';
@@ -2647,7 +2651,7 @@ let _origAct = act;
 act = function(i) {
   if (netMode && netWs && netWs.readyState === 1) {
     if (over || busy || playerOut) return null;
-    netWs.send(JSON.stringify({ type: 'act', cell: i }));
+    netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult, area: actionArea }));
     return null;
   }
   return _origAct(i);
