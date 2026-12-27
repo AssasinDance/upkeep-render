@@ -176,19 +176,26 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   position:relative;flex:1;min-width:0;overflow:hidden;border-radius:10px;
   touch-action:none;
 }
+#grid-viewport.can-pan{cursor:grab}
+#grid-viewport.is-panning{cursor:grabbing}
 #grid-zoom{
   transform-origin:0 0;will-change:transform;width:100%;
+  --pan-ux:0px;--pan-uy:0px;
 }
-#zoom-btns{
-  position:absolute;right:8px;bottom:8px;z-index:20;
-  display:flex;flex-direction:column;gap:4px;
+/* Закреплённая нотация координат: при приближении и сдвиге поля буквы и цифры остаются у краёв */
+.ax-col{position:relative;z-index:11;background:var(--bg);transform:translateY(var(--pan-uy))}
+.ax-row{position:relative;z-index:11;background:var(--bg);transform:translateX(var(--pan-ux))}
+.ax-corner{position:relative;z-index:12;background:var(--bg);transform:translate(var(--pan-ux),var(--pan-uy))}
+#zoom-bar{
+  display:flex;align-items:center;justify-content:flex-end;gap:6px;
+  max-width:460px;margin:6px auto 0;
 }
-#zoom-btns .b{
-  width:32px;height:32px;padding:0;font-size:1.1rem;font-weight:700;
-  line-height:1;border-radius:8px;opacity:.9;
-  display:flex;align-items:center;justify-content:center;
+#zoom-bar .b{
+  width:32px;height:28px;padding:0;font-size:1.05rem;font-weight:700;
+  line-height:1;border-radius:7px;
+  display:inline-flex;align-items:center;justify-content:center;
 }
-#zoom-btns .b:hover{opacity:1}
+#zoom-lvl{font-size:.78rem;opacity:.75;min-width:38px;text-align:center}
 .tool-row{
   display:grid;grid-template-columns:repeat(4,1fr);gap:6px;
   max-width:460px;margin:8px auto 0;
@@ -204,7 +211,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   opacity:1;border-color:#fff;transform:translateY(-1px);
   box-shadow:0 0 0 2px rgba(255,255,255,.35),0 4px 10px rgba(0,0,0,.25);
 }
-.m-1{background:#2d7dd2}.m-10{background:#2f9a58}.m-50{background:#d48806}.m-100{background:#cf3a3a}
+.m-1{background:#2d7dd2}.m-10{background:#2f9a58}.m-30{background:#d48806}.m-50{background:#cf3a3a}
 .a-btn{background:var(--panel);color:var(--fg);border-color:var(--border)}
 .a-btn.active{border-color:#36d99a;box-shadow:0 0 0 2px rgba(54,217,154,.35)}
 #grid{display:grid;gap:var(--gap,4px);flex:1;min-width:0;align-items:stretch}
@@ -617,12 +624,13 @@ select:disabled{opacity:.42;cursor:default}
   <div id="board-row">
     <div id="grid-viewport">
       <div id="grid-zoom"><div id="grid"></div></div>
-      <div id="zoom-btns" aria-label="Масштаб">
-        <button class="b" id="zoom-in" title="Приблизить">+</button>
-        <button class="b" id="zoom-out" title="Отдалить">−</button>
-      </div>
     </div>
     <div id="relic-bar" aria-label="Реликвии"></div>
+  </div>
+  <div id="zoom-bar" aria-label="Масштаб сетки">
+    <button class="b" id="zoom-out" title="Отдалить">−</button>
+    <span id="zoom-lvl">100%</span>
+    <button class="b" id="zoom-in" title="Приблизить">+</button>
   </div>
   <div id="relic-tip" style="display:none"></div>
   <div id="msg"></div>
@@ -637,8 +645,8 @@ select:disabled{opacity:.42;cursor:default}
   <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
     <button class="tbtn m-1 active" data-mult="1">×1</button>
     <button class="tbtn m-10" data-mult="10">×10</button>
+    <button class="tbtn m-30" data-mult="30">×30</button>
     <button class="tbtn m-50" data-mult="50">×50</button>
-    <button class="tbtn m-100" data-mult="100">×100</button>
   </div>
   <div class="tool-row" id="area-bar" aria-label="Площадь действия">
     <button class="tbtn a-btn active" data-area="1">1×1</button>
@@ -1154,13 +1162,13 @@ function buildGrid() {
   if (showNotation) {
     // Пустой левый верхний угол на пересечении осей
     const corner = document.createElement('div');
-    corner.className = 'ax';
+    corner.className = 'ax ax-corner';
     el.appendChild(corner);
 
     // Верхняя ось: буквы столбцов (A, B, C, ...)
     for (let c = 0; c < N; c++) {
       const colLbl = document.createElement('div');
-      colLbl.className = 'ax';
+      colLbl.className = 'ax ax-col';
       colLbl.textContent = String.fromCharCode(65 + c);
       el.appendChild(colLbl);
     }
@@ -1170,7 +1178,7 @@ function buildGrid() {
   for (let r = 0; r < N; r++) {
     if (showNotation) {
       const rowLbl = document.createElement('div');
-      rowLbl.className = 'ax';
+      rowLbl.className = 'ax ax-row';
       rowLbl.textContent = String(r + 1);
       el.appendChild(rowLbl);
     }
@@ -2842,8 +2850,8 @@ const TUT_STEPS = [
     target: () => tAt(2, 2) // C3
   },
   {
-    title: 'Шаг 12 · Кнопки множителя (×1 / ×10 / ×50 / ×100)',
-    text: 'Под полем есть кнопки выбора, сколько ресурсов тратить за один клик: ×1, ×10, ×50 и ×100 (а ниже — площадь 1×1..7×7). Сейчас у вас 2 ресурса — нажмите на D4, чтобы влить оба.',
+    title: 'Шаг 12 · Кнопки множителя (×1 / ×10 / ×30 / ×50)',
+    text: 'Под полем есть кнопки выбора, сколько ресурсов тратить за один клик: ×1, ×10, ×30 и ×50 (а ниже — площадь 1×1..7×7). Сейчас у вас 2 ресурса — нажмите на D4, чтобы влить оба.',
     target: () => tAt(3, 3), // D4 (def: 0 -> 2, ap -> 0 -> ход бота!)
     repeatUntil: () => ap === 0,
     // Бот честно: снимает 2 защиты с D4, снимает цвет с D4, ЗАХВАТЫВАЕТ D4,
@@ -3172,17 +3180,23 @@ _origAct = function(center) {
   return lastR;
 };
 
-/* --- Масштабирование сетки (колесо мыши, щипок на телефоне, кнопки + / −) --- */
+/* --- Масштабирование и панорамирование сетки (мышь, жесты, кнопки − / + вне поля) --- */
 let gridZoom = 1, panX = 0, panY = 0;
+let _didPan = false;
 function applyGridZoom() {
-  const vp = $('grid-viewport'), gz = $('grid-zoom');
+  const vp = $('grid-viewport'), gz = $('grid-zoom'), lvl = $('zoom-lvl');
   if (!vp || !gz) return;
   const vw = vp.clientWidth || 1, vh = vp.clientHeight || 1;
-  const maxX = 0, minX = Math.min(0, vw - vw * gridZoom);
-  const maxY = 0, minY = Math.min(0, vh - vh * gridZoom);
-  panX = Math.max(minX, Math.min(maxX, panX));
-  panY = Math.max(minY, Math.min(maxY, panY));
+  const minX = Math.min(0, vw - vw * gridZoom);
+  const minY = Math.min(0, vh - vh * gridZoom);
+  panX = Math.max(minX, Math.min(0, panX));
+  panY = Math.max(minY, Math.min(0, panY));
   gz.style.transform = `translate(${panX}px, ${panY}px) scale(${gridZoom})`;
+  // Сдвигаем оси координат в обратную сторону, чтобы нотация всегда оставалась у краёв
+  gz.style.setProperty('--pan-ux', `${-panX / gridZoom}px`);
+  gz.style.setProperty('--pan-uy', `${-panY / gridZoom}px`);
+  vp.classList.toggle('can-pan', gridZoom > 1.01);
+  if (lvl) lvl.textContent = `${Math.round(gridZoom * 100)}%`;
 }
 function setGridZoom(next, cx = null, cy = null) {
   const vp = $('grid-viewport');
@@ -3193,46 +3207,92 @@ function setGridZoom(next, cx = null, cy = null) {
     panY = cy - (cy - panY) * ratio;
   }
   gridZoom = clamped;
-  if (gridZoom === 1) { panX = 0; panY = 0; }
+  if (gridZoom <= 1.01) { gridZoom = 1; panX = 0; panY = 0; }
   applyGridZoom();
 }
-$('zoom-in').onclick = () => setGridZoom(gridZoom + 0.25);
-$('zoom-out').onclick = () => setGridZoom(gridZoom - 0.25);
+$('zoom-in').onclick = () => {
+  const vp = $('grid-viewport');
+  setGridZoom(gridZoom + 0.25, (vp.clientWidth || 1) / 2, (vp.clientHeight || 1) / 2);
+};
+$('zoom-out').onclick = () => {
+  const vp = $('grid-viewport');
+  setGridZoom(gridZoom - 0.25, (vp.clientWidth || 1) / 2, (vp.clientHeight || 1) / 2);
+};
 const _vpEl = $('grid-viewport');
 _vpEl.addEventListener('wheel', e => {
   e.preventDefault();
   const rect = _vpEl.getBoundingClientRect();
   setGridZoom(gridZoom + (e.deltaY < 0 ? 0.2 : -0.2), e.clientX - rect.left, e.clientY - rect.top);
 }, { passive: false });
-let _pinchDist = 0, _pinchZoom = 1, _drag = null;
-_vpEl.addEventListener('touchstart', e => {
-  if (e.touches.length === 2) {
-    const dx = e.touches[0].clientX - e.touches[1].clientX;
-    const dy = e.touches[0].clientY - e.touches[1].clientY;
-    _pinchDist = Math.hypot(dx, dy);
-    _pinchZoom = gridZoom;
-    _drag = null;
-  } else if (e.touches.length === 1 && gridZoom > 1) {
-    _drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, px: panX, py: panY };
+
+// Перетаскивание обзора в любом месте сетки при приближении (работает и мышью, и пальцем)
+let _ptrDrag = null;
+const _activeTouchPtrs = new Map();
+let _pinchDist = 0, _pinchZoom = 1;
+_vpEl.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.pointerType === 'touch') {
+    _activeTouchPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (_activeTouchPtrs.size === 2) {
+      const [a, b] = [..._activeTouchPtrs.values()];
+      _pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+      _pinchZoom = gridZoom;
+      _ptrDrag = null;
+      return;
+    }
   }
-}, { passive: true });
-_vpEl.addEventListener('touchmove', e => {
-  if (e.touches.length === 2 && _pinchDist > 0) {
+  if (gridZoom > 1.01) {
+    _didPan = false;
+    _ptrDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, px: panX, py: panY };
+  }
+});
+_vpEl.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch' && _activeTouchPtrs.has(e.pointerId)) {
+    _activeTouchPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (_activeTouchPtrs.size === 2 && _pinchDist > 0) {
+      e.preventDefault();
+      const [a, b] = [..._activeTouchPtrs.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const rect = _vpEl.getBoundingClientRect();
+      setGridZoom(_pinchZoom * (d / _pinchDist), (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top);
+      _didPan = true;
+      return;
+    }
+  }
+  if (!_ptrDrag || _ptrDrag.id !== e.pointerId) return;
+  const dx = e.clientX - _ptrDrag.x, dy = e.clientY - _ptrDrag.y;
+  if (!_didPan && Math.hypot(dx, dy) > 5) {
+    _didPan = true;
+    _vpEl.classList.add('is-panning');
+    try { _vpEl.setPointerCapture(e.pointerId); } catch {}
+  }
+  if (_didPan) {
     e.preventDefault();
-    const dx = e.touches[0].clientX - e.touches[1].clientX;
-    const dy = e.touches[0].clientY - e.touches[1].clientY;
-    const d = Math.hypot(dx, dy);
-    const rect = _vpEl.getBoundingClientRect();
-    const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
-    const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
-    setGridZoom(_pinchZoom * (d / _pinchDist), cx, cy);
-  } else if (e.touches.length === 1 && _drag && gridZoom > 1) {
-    panX = _drag.px + (e.touches[0].clientX - _drag.x);
-    panY = _drag.py + (e.touches[0].clientY - _drag.y);
+    panX = _ptrDrag.px + dx;
+    panY = _ptrDrag.py + dy;
     applyGridZoom();
   }
-}, { passive: false });
-_vpEl.addEventListener('touchend', () => { _pinchDist = 0; _drag = null; });
+});
+const _endPtrDrag = e => {
+  if (e.pointerType === 'touch') {
+    _activeTouchPtrs.delete(e.pointerId);
+    if (_activeTouchPtrs.size < 2) _pinchDist = 0;
+  }
+  if (_ptrDrag && _ptrDrag.id === e.pointerId) {
+    _ptrDrag = null;
+    _vpEl.classList.remove('is-panning');
+  }
+};
+_vpEl.addEventListener('pointerup', _endPtrDrag);
+_vpEl.addEventListener('pointercancel', _endPtrDrag);
+_vpEl.addEventListener('click', e => {
+  // Если было перетаскивание обзора, не засчитываем его как клик по клетке
+  if (_didPan) {
+    e.preventDefault();
+    e.stopPropagation();
+    _didPan = false;
+  }
+}, true);
 
 </script>
 </body>

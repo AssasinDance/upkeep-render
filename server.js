@@ -911,7 +911,7 @@ class UpkeepRoom {
       if (!Number.isInteger(msg.cell)) return;
       const center = msg.cell;
       if (center < 0 || center >= this.g.length) return;
-      const mult = [1, 10, 50, 100].includes(msg.mult) ? msg.mult : 1;
+      const mult = [1, 10, 30, 50].includes(msg.mult) ? msg.mult : 1;
       const area = [1, 3, 5, 7].includes(msg.area) ? msg.area : 1;
       const half = (area - 1) >> 1;
       const cr = center / this.N | 0, cc = center % this.N;
