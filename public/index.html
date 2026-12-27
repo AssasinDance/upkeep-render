@@ -1324,7 +1324,7 @@ function render() {
 
   renderRelicBar();
   $('trn').textContent = turn;
-  $('ap').textContent = playerOut ? 'выбыли (наблюдение)' : `${ap} (доход ${apFor(1)})`;
+  $('ap').textContent = playerOut ? 'выбыли (наблюдение)' : (activeOwner === 1 ? `${ap} (доход ${apFor(1)})` : 'ход соперника');
   $('end').disabled = over || busy || playerOut;
   // Иконки счёта идут строго в реальном случайном порядке ходов (turnOrder).
   const _soloOrder = (Array.isArray(turnOrder) && turnOrder.length === PL) ? turnOrder : Array.from({ length: PL }, (_, k) => k + 1);
