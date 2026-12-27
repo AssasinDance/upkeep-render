@@ -105,6 +105,7 @@ class UpkeepRoom {
     const t = this.g[i];
     if (t.wall) return this.hasRelic(who, 'pick') ? 0 : 99;
     if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
+    if (t.o === who && !t.base && !t.wall && this.findMaxBaseNeighbor(i, who) !== -1) return 0;
     if (t.o !== who && !t.wall && Shared.isCellInEnclosed(this.g, this.N, i, who, encCache)) return 0;
     if (t.o !== 0 && t.o !== who && t.def === 0) {
       if ((t.base || t.tree) && this.hasRelic(t.o, 'wall')) return 5;
@@ -126,7 +127,7 @@ class UpkeepRoom {
     for (let i = 0; i < this.g.length; i++) {
       const t = this.g[i];
       if (t.o !== who) continue;
-      if (t.base) income += 2 + t.lvl + this.nb(i).filter(j => this.g[j].base || this.g[j].tree).length;
+      if (t.base) income += t.lvl + this.nb(i).filter(j => this.g[j].base || this.g[j].tree).length;
       if (t.tree) income += 1;
     }
     return income;
@@ -331,14 +332,24 @@ class UpkeepRoom {
         }
       }
     } else {
-      // Для больших сеток (32×32, 64×64, 128×128) быстро ставим стены без BFS на каждую стену,
-      // а затем одним проходом открываем любые отрезанные клетки.
+      // Для больших карт (N > 16) формируем связные хребты и кластеры препятствий:
+      // 85% новых стен прирастают к уже существующим стенам, образуя естественные коридоры.
+      const wallFrontier = [];
       let placed = 0, tries = 0;
-      while (placed < wc && tries < wc * 4) {
+      while (placed < wc && tries < wc * 6) {
         tries++;
-        const j = (Math.random() * this.g.length) | 0;
-        if (this.g[j].base || this.g[j].wall) continue;
-        this.g[j].wall = true; placed++;
+        let j = -1;
+        if (wallFrontier.length && Math.random() < 0.85) {
+          j = wallFrontier[(Math.random() * wallFrontier.length) | 0];
+        } else {
+          j = (Math.random() * this.g.length) | 0;
+        }
+        if (j < 0 || this.g[j].base || this.g[j].wall) continue;
+        this.g[j].wall = true;
+        placed++;
+        for (const y of this.nb(j)) {
+          if (!this.g[y].base && !this.g[y].wall) wallFrontier.push(y);
+        }
       }
       const startFree = this.g.findIndex(t => t.base) >= 0 ? this.g.findIndex(t => t.base) : this.g.findIndex(t => !t.wall);
       const seen = new Uint8Array(this.g.length);
@@ -430,7 +441,18 @@ class UpkeepRoom {
     }
     if (t.o === who) {
       if (t.base) {
-        if (t.lvl < MAXL) { t.lvl++; t.def++; return { r: 'up', src: -1 }; }
+        if (t.lvl < MAXL) {
+          t.lvl++; t.def++;
+          if (t.lvl === MAXL) {
+            for (const j of this.nb(i)) {
+              const nt = this.g[j];
+              if (!nt.wall && nt.o === who && !nt.base && !nt.tree) {
+                nt.base = true; nt.lvl = 1; // Защита целевой клетки сохраняется
+              }
+            }
+          }
+          return { r: 'up', src: -1 };
+        }
         t.def++; return { r: 'fort', src: -1 };
       }
       const srcBase = this.findMaxBaseNeighbor(i, who);
@@ -856,7 +878,7 @@ class UpkeepRoom {
     };
 
     if (msg.type === 'configure' && isHost && !this.started) {
-      if (Number.isInteger(msg.N) && msg.N >= 5 && msg.N <= 128) this.N = msg.N;
+      if (Number.isInteger(msg.N) && msg.N >= 5 && msg.N <= 32) this.N = msg.N;
       if (typeof msg.enableRelics === 'boolean') this.enableRelics = msg.enableRelics;
       if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8 && msg.slots.every(x => x && typeof x === 'object' && !Array.isArray(x))) {
         const nextSlots = msg.slots.map((s, idx) => {

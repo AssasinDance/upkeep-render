@@ -214,6 +214,16 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 .m-1{background:#2d7dd2}.m-10{background:#2f9a58}.m-30{background:#d48806}.m-50{background:#cf3a3a}
 .a-btn{background:var(--panel);color:var(--fg);border-color:var(--border)}
 .a-btn.active{border-color:#36d99a;box-shadow:0 0 0 2px rgba(54,217,154,.35)}
+#play-wrap{width:100%}
+#click-tools{max-width:460px;margin:8px auto 0}
+@media (min-width:960px){
+  #game{max-width:860px!important}
+  #play-wrap{display:flex;align-items:flex-start;gap:14px}
+  #board-row{flex:1;min-width:0}
+  #click-tools{flex:none;width:132px;margin:0}
+  #click-tools .tool-row{grid-template-columns:1fr 1fr;max-width:none;margin:0 0 10px}
+}
+
 #grid{display:grid;gap:var(--gap,4px);flex:1;min-width:0;align-items:stretch}
 /* Вертикальная колонка с 5 иконками реликвий справа от сетки */
 #relic-bar{display:flex;flex-direction:column;gap:7px;flex:none;padding-top:2px}
@@ -521,8 +531,6 @@ select:disabled{opacity:.42;cursor:default}
       <option value="14">14 × 14</option>
       <option value="16">16 × 16</option>
       <option value="32">32 × 32</option>
-      <option value="64">64 × 64</option>
-      <option value="128">128 × 128</option>
     </select>
   </div>
   <div class="opt">
@@ -580,8 +588,6 @@ select:disabled{opacity:.42;cursor:default}
       <option value="14">14 × 14</option>
       <option value="16">16 × 16</option>
       <option value="32">32 × 32</option>
-      <option value="64">64 × 64</option>
-      <option value="128">128 × 128</option>
     </select>
   </div>
   <div class="opt">
@@ -627,11 +633,27 @@ select:disabled{opacity:.42;cursor:default}
     <div id="tut-text"></div>
   </div>
   <div id="sc"></div>
-  <div id="board-row">
-    <div id="grid-viewport">
-      <div id="grid-zoom"><div id="grid"></div></div>
+  <div id="play-wrap">
+    <div id="board-row">
+      <div id="grid-viewport">
+        <div id="grid-zoom"><div id="grid"></div></div>
+      </div>
+      <div id="relic-bar" aria-label="Реликвии"></div>
     </div>
-    <div id="relic-bar" aria-label="Реликвии"></div>
+    <div id="click-tools">
+  <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
+    <button class="tbtn m-1 active" data-mult="1">×1</button>
+    <button class="tbtn m-10" data-mult="10">×10</button>
+    <button class="tbtn m-30" data-mult="30">×30</button>
+    <button class="tbtn m-50" data-mult="50">×50</button>
+  </div>
+  <div class="tool-row" id="area-bar" aria-label="Площадь действия">
+    <button class="tbtn a-btn active" data-area="1">1×1</button>
+    <button class="tbtn a-btn" data-area="3">3×3</button>
+    <button class="tbtn a-btn" data-area="5">5×5</button>
+    <button class="tbtn a-btn" data-area="7">7×7</button>
+  </div>
+    </div>
   </div>
   <div id="zoom-bar" aria-label="Масштаб сетки">
     <button class="b" id="zoom-out" title="Отдалить">−</button>
@@ -647,18 +669,6 @@ select:disabled{opacity:.42;cursor:default}
     <button class="b" id="tomenu">В меню</button>
     <button class="b" id="tolobby" style="display:none">В лобби</button>
     <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
-  </div>
-  <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
-    <button class="tbtn m-1 active" data-mult="1">×1</button>
-    <button class="tbtn m-10" data-mult="10">×10</button>
-    <button class="tbtn m-30" data-mult="30">×30</button>
-    <button class="tbtn m-50" data-mult="50">×50</button>
-  </div>
-  <div class="tool-row" id="area-bar" aria-label="Площадь действия">
-    <button class="tbtn a-btn active" data-area="1">1×1</button>
-    <button class="tbtn a-btn" data-area="3">3×3</button>
-    <button class="tbtn a-btn" data-area="5">5×5</button>
-    <button class="tbtn a-btn" data-area="7">7×7</button>
   </div>
   <div class="log-wrap" id="log-wrap" style="display:none">
     <div class="log-head"><span>Журнал действий</span><span id="logc">0</span></div>
@@ -831,6 +841,7 @@ function cost(i, who, encCache = null) {
   const t = g[i];
   if (t.wall) return hasRelic(who, 'pick') ? 0 : 99;
   if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
+  if (t.o === who && !t.base && !t.wall && findMaxBaseNeighbor(i, who) !== -1) return 0;
   if (t.o !== who && !t.wall && isCellInEnclosed(i, who, encCache)) return 0;
   if (t.o !== 0 && t.o !== who && t.def === 0) {
     if ((t.base || t.tree) && hasRelic(t.o, 'wall')) return 5;
@@ -874,7 +885,7 @@ function apFor(who) {
     if (t.o !== who) continue;
     if (t.base) {
       const adjBonus = nb(i).filter(j => g[j].base || g[j].tree).length;
-      income += 2 + t.lvl + adjBonus;
+      income += t.lvl + adjBonus;
     }
     if (t.tree) income += 1;
   }
@@ -1429,13 +1440,22 @@ function start() {
       }
     }
   } else {
-    // Для 32×32, 64×64, 128×128 быстро ставим стены без BFS на каждую клетку
+    // Для больших карт (N > 16) формируем связные хребты и кластеры препятствий (85% прирастают к соседям)
+    const wallFrontier = [];
     let placed = 0, tries = 0;
-    while (placed < wc && tries < wc * 4) {
+    while (placed < wc && tries < wc * 6) {
       tries++;
-      const j = (Math.random() * g.length) | 0;
-      if (g[j].base || g[j].wall) continue;
+      let j = -1;
+      if (wallFrontier.length && Math.random() < 0.85) {
+        j = wallFrontier[(Math.random() * wallFrontier.length) | 0];
+      } else {
+        j = (Math.random() * g.length) | 0;
+      }
+      if (j < 0 || g[j].base || g[j].wall) continue;
       g[j].wall = true; placed++;
+      for (const y of nb(j)) {
+        if (!g[y].base && !g[y].wall) wallFrontier.push(y);
+      }
     }
     const startFree = g.findIndex(t => t.base) >= 0 ? g.findIndex(t => t.base) : g.findIndex(t => !t.wall);
     const seen = new Uint8Array(g.length);
@@ -1529,8 +1549,8 @@ function start() {
   renderLog();
 
   $('rules').innerHTML =
-    '<b>Доход:</b> 1 + (2 + ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
-`<b>Действия:</b> клик — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I за 1 Р (V сохраняется); ♣ с 10 защиты → база I (защита сохраняется). Снизу — множитель ×1..×50 и площадь 1×1..7×7.<br>` +
+    '<b>Доход:</b> 1 + (ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
+`<b>Действия:</b> клик — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I бесплатно (0 Р, ставится и автоматически при апе до V); ♣ с 10 защиты → база I (защита сохраняется). Снизу — множитель ×1..×50 и площадь 1×1..7×7.<br>` +
     `<b>Правила:</b> выделенный контур без врагов захватывается бесплатно (0 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка или лидер по клеткам после ${window.UpkeepShared.MAX_ROUNDS} раундов.`;
 
   if (activeOwner === 1) {
@@ -1732,6 +1752,14 @@ function apply(i, who) {
       if (t.lvl < MAXL) {
         t.lvl++;
         t.def++; // Защита растёт вместе с уровнем базы
+        if (t.lvl === MAXL) {
+          for (const j of nb(i)) {
+            const nt = g[j];
+            if (!nt.wall && nt.o === who && !nt.base && !nt.tree) {
+              nt.base = true; nt.lvl = 1; // Защита целевой клетки сохраняется
+            }
+          }
+        }
         return { r: 'up', src: -1 };
       }
       t.def++; // На V уровне база укрепляется как обычная клетка
@@ -2802,7 +2830,7 @@ const TUT_STEPS = [
       g[tAt(3, 1)] = { o: 1, base: true, home: 1, def: 0, lvl: 1, tree: false, wall: false, relic: null };
       g[tAt(2, 1)].o = 1; // B3
       g[tAt(4, 1)].o = 1; // B5
-      g[tAt(3, 0)].o = 1; // A4
+      g[tAt(3, 0)].o = 1; g[tAt(3, 0)].tree = true; // A4 (лесопилка для ровного дохода в обучении)
 
       // Лесопилки ♣
       g[tAt(3, 3)].tree = true; // D4
@@ -2811,7 +2839,7 @@ const TUT_STEPS = [
       // База врага F6 (полностью окружена, чтобы бот мог качать её по-настоящему)
       g[tAt(5, 5)] = { o: 2, base: true, home: 2, def: 0, lvl: 1, tree: false, wall: false, relic: null };
       g[tAt(5, 6)].o = 2; // G6
-      g[tAt(6, 5)].o = 2; // F7
+      g[tAt(6, 5)].o = 2; g[tAt(6, 5)].tree = true; // F7 (лесопилка для ровного дохода бота)
       g[tAt(4, 5)].o = 2; // F5
       g[tAt(5, 4)].o = 2; // E6
       g[tAt(4, 4)].o = 2; // E5
@@ -2856,18 +2884,18 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 5 · Улучшение базы (I → II)',
-    text: 'База B4 окружена со всех 4 сторон — теперь её можно улучшать. База I уровня приносит 3 ресурса/ход, II уровня — 4 ресурса/ход (формула: 2 + уровень), а также растёт её защита. Улучшите B4 за 1 ресурс.',
+    text: 'База B4 окружена со всех 4 сторон — теперь её можно улучшать. База I уровня приносит 1 ресурс/ход, II уровня — 2 ресурса/ход (доход равен уровню базы), а также растёт её защита. Улучшите B4 за 1 ресурс.',
     target: () => tAt(3, 1), // B4 (ap: 1 -> 0 -> ход бота)
     botMoves: () => [tAt(5, 5), tAt(3, 4)] // Бот качает F6 (I→II, 1) и занимает E4 (1)
   },
   {
     title: 'Шаг 6 · Цена улучшения растёт (II → III)',
-    text: 'Ресурсы закончились, ход перешёл сопернику, и наступил новый ход с полным доходом. Цена улучшения равна текущему уровню базы — улучшите B4 до III уровня за 2 ресурса (доход базы станет 5 ресурсов/ход).',
+    text: 'Ресурсы закончились, ход перешёл сопернику, и наступил новый ход с полным доходом. Цена улучшения равна текущему уровню базы — улучшите B4 до III уровня за 2 ресурса (доход базы станет 3 ресурса/ход).',
     target: () => tAt(3, 1) // B4 (cost 2)
   },
   {
     title: 'Шаг 7 · Улучшение базы (III → IV)',
-    text: 'Улучшите B4 до IV уровня за 3 ресурса (доход базы станет 6 ресурсов/ход).',
+    text: 'Улучшите B4 до IV уровня за 3 ресурса (доход базы станет 4 ресурса/ход).',
     target: () => tAt(3, 1) // B4 (cost 3)
   },
   {
@@ -2878,12 +2906,12 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 9 · Максимальный уровень (IV → V)',
-    text: 'Новый ход принёс ваш полный доход. Улучшите B4 до максимального V уровня за 4 ресурса (доход базы: 7 ресурсов/ход и защита 4).',
+    text: 'Новый ход принёс ваш полный доход. Улучшите B4 до максимального V уровня за 4 ресурса (доход базы: 5 ресурсов/ход и защита 4).',
     target: () => tAt(3, 1) // B4 (cost 4)
   },
   {
     title: 'Шаг 10 · Новая база рядом с V уровнем',
-    text: 'Рядом с базой V уровня можно построить новую базу I уровня на своей соседней клетке за 1 ресурс. Уровень V у исходной базы И защита на целевой клетке C4 СОХРАНЯЮТСЯ. Нажмите на C4.',
+    text: 'При апе B4 до V уровня базы I автоматически и бесплатно появились на соседних клетках (включая C4, защита СОХРАНЯЕТСЯ). Улучшите новую базу C4 до II уровня за 1 ресурс.',
     target: () => tAt(3, 2) // C4 (keeps def: 1, B4 stays V!)
   },
   {
@@ -2902,7 +2930,7 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 13 · Снятие цвета с базы',
-    text: 'Бот захватил лесопилку D4 и снял цвет с вашей базы C4. База C4 была I уровня, поэтому ниже I её уровень не опустился — а если бы уровень был II–V, он бы понизился на 1. Нажмите на D5, чтобы снять с неё цвет за 1 ресурс.',
+    text: 'Бот захватил лесопилку D4 и снял цвет с вашей базы C4. Уровень базы C4 понизился с II до I (ниже I уровень не опускается). Нажмите на D5, чтобы снять с неё цвет за 1 ресурс.',
     target: () => tAt(4, 3) // D5 (adjacent to player's C5)
   },
   {

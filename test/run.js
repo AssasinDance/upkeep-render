@@ -256,7 +256,7 @@ Math.random = _origRandom;
 
 
 assert.ok(htmlSrc.includes("el.onclick = e =>"), 'В buildGrid должен быть делегированный обработчик клика el.onclick');
-assert.ok(htmlSrc.includes('<option value="128">128 × 128</option>'), 'Должна быть опция 128×128');
-assert.ok(srvSrc.includes('msg.N <= 128'), 'Сервер должен принимать сетки до 128×128');
+assert.ok(htmlSrc.includes('<option value="32">32 × 32</option>'), 'Должна быть опция 32×32');
+assert.ok(srvSrc.includes('msg.N <= 32'), 'Сервер должен принимать сетки до 32×32');
 
 console.log('ALL_TESTS_PASSED', JSON.stringify(wins));
