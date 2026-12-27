@@ -231,7 +231,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 }
 
 #grid{
-  display:grid;gap:var(--gap,4px);flex:1;min-width:0;align-items:stretch;
+  display:grid;gap:var(--gap,4px);width:100%;max-width:100%;min-width:0;align-items:stretch;
   box-sizing:border-box;border:4px solid transparent;border-radius:8px;
   background:linear-gradient(var(--bg),var(--bg)) padding-box,
              repeating-linear-gradient(45deg,rgba(128,128,120,.42) 0 2px,transparent 2px 7px) border-box;
@@ -315,7 +315,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 
 /* Кнопка-клетка игрового поля */
 .c{
-  position:relative;aspect-ratio:1;border-radius:var(--rad,6px);
+  position:relative;aspect-ratio:1;min-width:0;min-height:0;overflow:hidden;border-radius:var(--rad,6px);
   background:var(--cell);border:0;font-size:var(--fs,1.2rem);
   cursor:default;color:#fff;padding:0;
   display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;
@@ -1220,7 +1220,7 @@ function buildGrid() {
   el.style.setProperty('--rfs', N <= 8 ? '.78rem' : N <= 10 ? '.66rem' : N <= 12 ? '.58rem' : '.48rem');
 
   // Если включена нотация — строим сетку (N+1)×(N+1) с осями, иначе чистую N×N
-  el.style.gridTemplateColumns = showNotation ? `${axW} repeat(${N}, 1fr)` : `repeat(${N}, 1fr)`;
+  el.style.gridTemplateColumns = showNotation ? `${axW} repeat(${N}, minmax(0, 1fr))` : `repeat(${N}, minmax(0, 1fr))`;
   el.style.setProperty('--gap', gap);
   el.style.setProperty('--fs', fs);
   el.style.setProperty('--lfs', lfs);
@@ -3366,8 +3366,9 @@ function applyGridZoom() {
   const vp = $('grid-viewport'), gz = $('grid-zoom'), lvl = $('zoom-lvl');
   if (!vp || !gz) return;
   const vw = vp.clientWidth || 1, vh = vp.clientHeight || 1;
-  const minX = Math.min(0, vw - vw * gridZoom);
-  const minY = Math.min(0, vh - vh * gridZoom);
+  const gw = Math.max(vw, gz.scrollWidth || vw), gh = Math.max(vh, gz.scrollHeight || vh);
+  const minX = Math.min(0, vw - gw * gridZoom);
+  const minY = Math.min(0, vh - gh * gridZoom);
   panX = Math.max(minX, Math.min(0, panX));
   panY = Math.max(minY, Math.min(0, panY));
   gz.style.transform = `translate(${panX}px, ${panY}px) scale(${gridZoom})`;
