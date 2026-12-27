@@ -967,12 +967,17 @@ class UpkeepRoom {
       } else {
         targets.push(center);
       }
-      let didAny = false, lastChanged = center;
-      for (let pass = 0; pass < mult && !this.over; pass++) {
-        let passDid = false;
+      // Волновой проход для области rect: даже если примыкает только один угол/край,
+      // все достижимые клетки области заполняются за один клик (до mult действий на клетку).
+      const used = new Int32Array(targets.length);
+      let didAny = false, lastChanged = center, progressed = true;
+      while (progressed && !this.over) {
+        progressed = false;
         let encCache = Shared.buildEnclosedCache(this.g, this.N, you);
-        for (const i of targets) {
+        for (let ti = 0; ti < targets.length; ti++) {
           if (this.over) break;
+          if (used[ti] >= mult) continue;
+          const i = targets[ti];
           if (!this.canAct(i, you, encCache)) continue;
           const c = this.cost(i, you, encCache);
           if (c > this.ap) continue;
@@ -988,13 +993,12 @@ class UpkeepRoom {
           this.addLog(you, this.describe(you, i, r, prevOwner, src) + relNote, src >= 0 ? [i, src] : [i]);
           if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
           lastChanged = i;
+          used[ti]++;
           didAny = true;
-          passDid = true;
+          progressed = true;
           if (this.checkWinner()) break;
-          // После захвата/отрезания обновляем контурный кэш, но продолжаем красить остаток площади
           if (r === 'strip' || r === 'enclose' || r === 'take') encCache = Shared.buildEnclosedCache(this.g, this.N, you);
         }
-        if (!passDid) break;
       }
       if (!didAny) return;
       this.lastIdx = lastChanged;

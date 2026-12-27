@@ -173,11 +173,8 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 /* Обёртка игрового поля и вертикальной панели реликвий справа */
 #board-row{display:flex;align-items:flex-start;justify-content:center;gap:10px;width:100%}
 #grid-viewport{
-  /* Небольшая рамка края сетки в стиле клеток-препятствий */
-  position:relative;flex:1;min-width:0;overflow:hidden;border-radius:10px;
-  padding:4px;touch-action:none;
-  background:repeating-linear-gradient(45deg,rgba(128,128,120,.32) 0 2px,transparent 2px 7px);
-  border:1px solid var(--border);
+  position:relative;flex:1;min-width:0;overflow:hidden;border-radius:8px;
+  touch-action:none;
 }
 #grid-viewport.can-pan{cursor:grab}
 #grid-viewport.is-panning{cursor:grabbing}
@@ -233,7 +230,12 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   #click-tools .tool-row{grid-template-columns:1fr 1fr;max-width:none;margin:0 0 10px}
 }
 
-#grid{display:grid;gap:var(--gap,4px);flex:1;min-width:0;align-items:stretch}
+#grid{
+  display:grid;gap:var(--gap,4px);flex:1;min-width:0;align-items:stretch;
+  box-sizing:border-box;border:4px solid transparent;border-radius:8px;
+  background:linear-gradient(var(--bg),var(--bg)) padding-box,
+             repeating-linear-gradient(45deg,rgba(128,128,120,.42) 0 2px,transparent 2px 7px) border-box;
+}
 /* Вертикальная колонка с 5 иконками реликвий справа от сетки */
 #relic-bar{display:flex;flex-direction:column;gap:7px;flex:none;padding-top:2px}
 .rb-i{
@@ -337,7 +339,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 .c.o8{background:var(--p8);color:#fff}
 
 /* Непроходимое препятствие (стена): диагональная штриховка */
-.c.wall{background:repeating-linear-gradient(45deg,var(--fg) 0 2px,transparent 2px 7px);opacity:.4;cursor:default}
+.c.wall{background:repeating-linear-gradient(45deg,rgba(128,128,120,.45) 0 2px,transparent 2px 7px),var(--bg);opacity:1;cursor:default}
 /* Туман войны: клетка вне области видимости игрока */
 .c.fog{background:rgba(28,28,26,.22);color:transparent;cursor:default;box-shadow:none}
 @media (max-width:420px){#tut-box{height:176px}}
@@ -3323,15 +3325,22 @@ act = function(i) {
     for (let rr = r1; rr <= r2; rr++) {
       for (let cc = c1; cc <= c2; cc++) targets.push(rr * N + cc);
     }
-    let lastR = null;
-    for (let pass = 0; pass < actionMult && !over && !busy && !playerOut; pass++) {
-      let any = false;
-      for (const idx of targets) {
+    // Волновой проход: даже если к территории примыкает правый/нижний край области,
+    // за один клик поочерёдно захватываются все достижимые клетки (до actionMult раз на клетку).
+    const used = new Int32Array(targets.length);
+    let lastR = null, progressed = true;
+    while (progressed && !over && !busy && !playerOut) {
+      progressed = false;
+      for (let ti = 0; ti < targets.length; ti++) {
         if (over || busy || playerOut) break;
-        const r = _baseSingleAct(idx);
-        if (r) { lastR = r; any = true; }
+        if (used[ti] >= actionMult) continue;
+        const r = _baseSingleAct(targets[ti]);
+        if (r) {
+          used[ti]++;
+          lastR = r;
+          progressed = true;
+        }
       }
-      if (!any) break;
     }
     return lastR;
   }
