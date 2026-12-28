@@ -1198,6 +1198,7 @@ function buildGrid() {
   el.innerHTML = '';
   cells = [];
   const frag = document.createDocumentFragment();
+  let _lastGridClickIdx = -1, _lastGridClickAt = 0;
   el.onclick = e => {
     let btn = e.target.closest && e.target.closest('button.c');
     if (!btn && typeof e.clientX === 'number' && cells.length) {
@@ -1216,7 +1217,13 @@ function buildGrid() {
     }
     if (!btn || btn.disabled) return;
     const idx = +btn.dataset.i;
-    if (Number.isInteger(idx)) act(idx);
+    if (!Number.isInteger(idx)) return;
+    // Защита от дублирующегося синтетического клика (например, в адаптивном режиме DevTools при эмуляции тача)
+    const nowTs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (idx === _lastGridClickIdx && nowTs - _lastGridClickAt < 45) return;
+    _lastGridClickIdx = idx;
+    _lastGridClickAt = nowTs;
+    act(idx);
   };
   el.onpointermove = e => {
     if (tutActive || clickMode !== 'rect' || rectStart === -1) return;
