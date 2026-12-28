@@ -191,6 +191,11 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 .a-btn.active{border-color:#36d99a;box-shadow:0 0 0 2px rgba(54,217,154,.35)}
 #play-wrap{width:100%}
 #side-panel{display:flex;flex-direction:column;gap:10px;max-width:460px;margin:8px auto 0}
+#side-top{display:contents}
+#side-panel #msg{order:-2}
+#side-panel #click-tools{order:-1}
+#side-panel .controls{order:0}
+
 #click-tools{width:100%;margin:0}
 #side-panel .controls{margin:0;max-width:none;width:100%}
 @media (min-width:960px){
@@ -204,18 +209,23 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   #board-row{grid-column:1;grid-row:1;min-width:0}
   #zoom-bar{grid-column:1;grid-row:2;margin:6px 0 0}
   #relic-tip{grid-column:1;grid-row:3}
-  #msg{grid-column:1;grid-row:4}
-  /* Справа ровно по высоте сетки: сверху меню управления, снизу кнопки настройки клика */
+  /* Справа ровно по высоте сетки: сверху меню управления + статусные надписи #msg, снизу кнопки настройки клика */
   #side-panel{
-    grid-column:2;grid-row:1;
+    grid-column:2;grid-row:1;box-sizing:border-box;
     max-width:none;width:176px;margin:0;
     justify-content:space-between;align-self:stretch;
   }
+  #side-top{display:flex;flex-direction:column;gap:8px;order:1}
+  #side-panel #msg{order:2}
+  #side-panel #click-tools{order:3}
   #side-panel .controls{
-    order:1;display:flex;flex-direction:column;gap:8px;
+    display:flex;flex-direction:column;gap:8px;
   }
   #side-panel .controls .b{width:100%}
-  #click-tools{order:2;margin:0}
+  #side-panel #msg{
+    text-align:center;font-size:.86rem;min-height:2.4em;margin:2px 0 0;padding:0 2px;
+  }
+  #click-tools{margin:0}
   #click-tools .tool-row{grid-template-columns:1fr 1fr;max-width:none;margin:8px 0 0}
 }
 
@@ -656,8 +666,18 @@ select:disabled{opacity:.42;cursor:default}
       <button class="b" id="zoom-in" title="Приблизить">+</button>
     </div>
     <div id="relic-tip" style="display:none"></div>
-    <div id="msg"></div>
     <div id="side-panel">
+      <div id="side-top">
+      <div class="controls">
+        <button class="b" id="end">Закончить ход</button>
+        <button class="b" id="spd">Скорость: 1×</button>
+        <button class="b" id="new">Новая игра</button>
+        <button class="b" id="tomenu">В меню</button>
+        <button class="b" id="tolobby" style="display:none">В лобби</button>
+        <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
+      </div>
+        <div id="msg"></div>
+      </div>
       <div id="click-tools">
         <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
           <button class="tbtn m-1 active" data-mult="1">×1</button>
@@ -680,14 +700,6 @@ select:disabled{opacity:.42;cursor:default}
             </svg>
           </button>
         </div>
-      </div>
-      <div class="controls">
-        <button class="b" id="end">Закончить ход</button>
-        <button class="b" id="spd">Скорость: 1×</button>
-        <button class="b" id="new">Новая игра</button>
-        <button class="b" id="tomenu">В меню</button>
-        <button class="b" id="tolobby" style="display:none">В лобби</button>
-        <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
       </div>
     </div>
   </div>
@@ -1316,6 +1328,15 @@ function updateMapEdge() {
     const gEdge = el.getBoundingClientRect().right;
     const pr = Math.max(0, Math.round(rEdge - gEdge));
     zb.style.paddingRight = pr + 'px';
+  }
+  // На широких экранах выравниваем верхний край кнопок справа по верхнему краю самой сетки (ниже нотации)
+  const sp = $('side-panel');
+  if (sp) {
+    if (typeof window !== 'undefined' && window.innerWidth >= 960) {
+      sp.style.paddingTop = Math.max(0, y0 - bw) + 'px';
+    } else {
+      sp.style.paddingTop = '';
+    }
   }
 }
 
