@@ -157,7 +157,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 .ax-corner{position:relative;z-index:15;background:var(--bg);box-shadow:0 0 0 4px var(--bg);transform:translate(var(--pan-ux),var(--pan-uy))}
 #zoom-bar{
   display:flex;align-items:center;justify-content:flex-end;gap:6px;
-  max-width:460px;margin:6px auto 0;
+  width:100%;max-width:none;margin:6px 0 0;box-sizing:border-box;
 }
 #zoom-bar .b{
   width:32px;height:28px;padding:0;font-size:1.05rem;font-weight:700;
@@ -190,13 +190,33 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 .a-btn{background:var(--panel);color:var(--fg);border-color:var(--border)}
 .a-btn.active{border-color:#36d99a;box-shadow:0 0 0 2px rgba(54,217,154,.35)}
 #play-wrap{width:100%}
-#click-tools{max-width:460px;margin:8px auto 0}
+#side-panel{display:flex;flex-direction:column;gap:10px;max-width:460px;margin:8px auto 0}
+#click-tools{width:100%;margin:0}
+#side-panel .controls{margin:0;max-width:none;width:100%}
 @media (min-width:960px){
-  #game{max-width:860px!important}
-  #play-wrap{display:flex;align-items:flex-start;gap:14px}
-  #board-row{flex:1;min-width:0}
-  #click-tools{flex:none;width:132px;margin:0}
-  #click-tools .tool-row{grid-template-columns:1fr 1fr;max-width:none;margin:0 0 10px}
+  #game{max-width:900px!important}
+  #play-wrap{
+    display:grid;
+    grid-template-columns:minmax(0,1fr) 176px;
+    column-gap:16px;
+    align-items:stretch;
+  }
+  #board-row{grid-column:1;grid-row:1;min-width:0}
+  #zoom-bar{grid-column:1;grid-row:2;margin:6px 0 0}
+  #relic-tip{grid-column:1;grid-row:3}
+  #msg{grid-column:1;grid-row:4}
+  /* Справа ровно по высоте сетки: сверху меню управления, снизу кнопки настройки клика */
+  #side-panel{
+    grid-column:2;grid-row:1;
+    max-width:none;width:176px;margin:0;
+    justify-content:space-between;align-self:stretch;
+  }
+  #side-panel .controls{
+    order:1;display:flex;flex-direction:column;gap:8px;
+  }
+  #side-panel .controls .b{width:100%}
+  #click-tools{order:2;margin:0}
+  #click-tools .tool-row{grid-template-columns:1fr 1fr;max-width:none;margin:8px 0 0}
 }
 
 #grid{
@@ -630,50 +650,51 @@ select:disabled{opacity:.42;cursor:default}
       </div>
       <div id="relic-bar" aria-label="Реликвии"></div>
     </div>
-    <div id="click-tools">
-  <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
-    <button class="tbtn m-1 active" data-mult="1">×1</button>
-    <button class="tbtn m-5" data-mult="5">×5</button>
-    <button class="tbtn m-10" data-mult="10">×10</button>
-    <button class="tbtn m-30" data-mult="30">×30</button>
-  </div>
-  <div class="tool-row mode-row" id="mode-bar" aria-label="Режим клика">
-    <button class="tbtn mode-btn active" data-mode="classic" title="Классический клик по одной клетке">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-        <rect x="6" y="6" width="12" height="12" rx="2"/>
-        <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
-      </svg>
-    </button>
-    <button class="tbtn mode-btn" data-mode="rect" title="Выбор области: первый угол → второй угол">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.5" stroke-linejoin="round">
-        <rect x="4" y="5" width="16" height="14" rx="2"/>
-        <circle cx="5.5" cy="6.5" r="2.3" fill="#ffe07d" stroke="currentColor" stroke-width="1.2"/>
-        <circle cx="18.5" cy="17.5" r="2.3" fill="#36d99a" stroke="currentColor" stroke-width="1.2"/>
-      </svg>
-    </button>
-  </div>
+    <div id="zoom-bar" aria-label="Масштаб сетки">
+      <button class="b" id="zoom-out" title="Отдалить">−</button>
+      <span id="zoom-lvl">100%</span>
+      <button class="b" id="zoom-in" title="Приблизить">+</button>
     </div>
-  </div>
-  <div id="zoom-bar" aria-label="Масштаб сетки">
-    <button class="b" id="zoom-out" title="Отдалить">−</button>
-    <span id="zoom-lvl">100%</span>
-    <button class="b" id="zoom-in" title="Приблизить">+</button>
-  </div>
-  <div id="relic-tip" style="display:none"></div>
-  <div id="msg"></div>
-  <div class="controls">
-    <button class="b" id="end">Закончить ход</button>
-    <button class="b" id="spd">Скорость: 1×</button>
-    <button class="b" id="new">Новая игра</button>
-    <button class="b" id="tomenu">В меню</button>
-    <button class="b" id="tolobby" style="display:none">В лобби</button>
-    <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
+    <div id="relic-tip" style="display:none"></div>
+    <div id="msg"></div>
+    <div id="side-panel">
+      <div id="click-tools">
+        <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
+          <button class="tbtn m-1 active" data-mult="1">×1</button>
+          <button class="tbtn m-5" data-mult="5">×5</button>
+          <button class="tbtn m-10" data-mult="10">×10</button>
+          <button class="tbtn m-30" data-mult="30">×30</button>
+        </div>
+        <div class="tool-row mode-row" id="mode-bar" aria-label="Режим клика">
+          <button class="tbtn mode-btn active" data-mode="classic" title="Классический клик по одной клетке">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+              <rect x="6" y="6" width="12" height="12" rx="2"/>
+              <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+          <button class="tbtn mode-btn" data-mode="rect" title="Выбор области: первый угол → второй угол">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.5" stroke-linejoin="round">
+              <rect x="4" y="5" width="16" height="14" rx="2"/>
+              <circle cx="5.5" cy="6.5" r="2.3" fill="#ffe07d" stroke="currentColor" stroke-width="1.2"/>
+              <circle cx="18.5" cy="17.5" r="2.3" fill="#36d99a" stroke="currentColor" stroke-width="1.2"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="controls">
+        <button class="b" id="end">Закончить ход</button>
+        <button class="b" id="spd">Скорость: 1×</button>
+        <button class="b" id="new">Новая игра</button>
+        <button class="b" id="tomenu">В меню</button>
+        <button class="b" id="tolobby" style="display:none">В лобби</button>
+        <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
+      </div>
+    </div>
   </div>
   <div class="log-wrap" id="log-wrap" style="display:none">
     <div class="log-head"><span>Журнал действий</span><span id="logc">0</span></div>
     <div id="log"><div class="log-empty">Пока нет ходов.</div></div>
   </div>
-  <div class="rules" id="rules"></div>
 </main>
 
 <!-- МОДАЛЬНОЕ ОКНО ИТОГОВ ПАРТИИ С ГРАФИКОМ СЧЁТА -->
@@ -1288,6 +1309,14 @@ function updateMapEdge() {
       cb.style.backgroundPosition = '';
     }
   }
+  // Выравниваем #zoom-bar строго по правому краю сетки (учитывая ширину #relic-bar справа)
+  const zb = $('zoom-bar'), br = $('board-row');
+  if (zb && br && typeof br.getBoundingClientRect === 'function') {
+    const rEdge = br.getBoundingClientRect().right;
+    const gEdge = el.getBoundingClientRect().right;
+    const pr = Math.max(0, Math.round(rEdge - gEdge));
+    zb.style.paddingRight = pr + 'px';
+  }
 }
 
 /* Запускает короткую анимацию пульсации и рамки на клетке последнего хода. */
@@ -1608,10 +1637,7 @@ function start() {
   }
   renderLog();
 
-  $('rules').innerHTML =
-    '<b>Доход:</b> 1 + (ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
-`<b>Действия:</b> клик — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с окружённой базой V клетки получают значок ◷ и становятся базами I в начале следующего хода (можно укреплять); ♣ с 10 защиты → база I (защита сохраняется). Снизу — множитель ×1..×30 и режим выбора области (2 клика).<br>` +
-    `<b>Правила:</b> выделенный контур без врагов захватывается бесплатно (0 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка или лидер по клеткам после ${window.UpkeepShared.MAX_ROUNDS} раундов.`;
+  // Краткое описание правил под сеткой убрано по запросу.
 
   if (activeOwner === 1) {
     $('msg').textContent = 'Ваш ход.';
