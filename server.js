@@ -97,9 +97,10 @@ class UpkeepRoom {
     }
     return -1;
   }
-  canSplitBase(i, who) {
+  /* Клетка в ожидании превращения в базу I в начале следующего хода (лесопилки ♣ исключены). */
+  isPendingBase(i, who) {
     const t = this.g[i];
-    return !t.wall && t.o === who && !t.base && this.findMaxBaseNeighbor(i, who) !== -1;
+    return !t.wall && !t.tree && t.o === who && !t.base && this.findMaxBaseNeighbor(i, who) !== -1;
   }
   cost(i, who, encCache = null) {
     const t = this.g[i];

@@ -15,9 +15,9 @@
        при улучшении базы I→V защита растёт вместе с уровнем;
     4) улучшать свои базы до V уровня (цена = текущий уровень базы;
        доход базы = уровень + синергия по +1 за каждую соседнюю базу или ♣);
-    5) при достижении V уровня базы I автоматически ставятся на соседние
-       обычные свои клетки (уровень V и защита сохраняются). Также новую базу I
-       рядом с V можно ставить вручную бесплатно (0 Р);
+    5) обычные свои клетки рядом с окружённой базой V уровня получают значок
+       часов (◷) и автоматически превращаются в базы I в начале следующего хода
+       владельца (защита сохраняется). До этого их можно укреплять за 1 Р;
     6) лесопилка ♣ с 10 защиты превращается в базу I (защита сохраняется);
     7) замкнутый контур БЕЗ врагов внутри захватывается бесплатно (0 Р).
     Реликвии дают только усиления — победы за сбор всего набора нет.
@@ -51,7 +51,7 @@
     к отношениям (+1 за клетку, +2 за ♣, +4 за базу, максимум +25).
 
   ЭКОНОМИКА (доход за ход):
-    1 + сумма(2 + уровень базы + число соседних баз и деревьев ♣) за каждую
+    1 + сумма(уровень базы + число соседних баз и деревьев ♣) за каждую
     свою базу + число своих клеток с ресурсом ♣.
 
   РЕЛИКВИИ (альтернативная победа):
@@ -402,8 +402,8 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 /* Подсветка доступных для атаки/захвата клеток */
 .c.can{box-shadow:inset 0 0 0 2px var(--hint)}
 
-/* Подсветка своей клетки рядом с базой V уровня: клик по ней разделит базу */
-.c.can-split{box-shadow:inset 0 0 0 2px rgba(255,255,255,.72)}
+/* Подсветка обычной своей клетки рядом с окружённой базой V (станет базой I в начале след. хода) */
+.c.pending-base{box-shadow:inset 0 0 0 2px rgba(255,255,255,.65)}
 
 /* Подсветка последнего хода (игрока или бота) */
 .c.last{z-index:2;animation:pulse .45s ease-out}
@@ -856,9 +856,10 @@ function findMaxBaseNeighbor(i, who) {
 }
 
 /* Проверяет, сработает ли механика деления базы при клике по клетке i. */
-function canSplitBase(i, who) {
+/* Определяет, ожидает ли клетка превращения в базу I в начале следующего хода (лесопилки ♣ исключены). */
+function isPendingBase(i, who) {
   const t = g[i];
-  return !t.wall && t.o === who && !t.base && findMaxBaseNeighbor(i, who) !== -1;
+  return !t.wall && !t.tree && t.o === who && !t.base && findMaxBaseNeighbor(i, who) !== -1;
 }
 
 /* Стоимость действия на клетке i для игрока who с учётом реликвий:
@@ -904,7 +905,7 @@ function alivePlayers() {
 }
 
 /* Расчёт дохода ресурсов (AP) за ход:
-   1 базовый + (2 + уровень базы + число соседних баз и деревьев ♣) за каждую
+   1 базовый + (уровень базы + число соседних баз и деревьев ♣) за каждую
    свою базу + 1 за каждую свою клетку с ♣. */
 function apFor(who) {
   let income = 1;
@@ -1315,7 +1316,7 @@ function render() {
 
     const actionable = !over && !busy && !playerOut && canAct(i, 1) && cost(i, 1) <= ap;
     const can = actionable && t.o !== 1;
-    const split = !over && !busy && !playerOut && canSplitBase(i, 1) && cost(i, 1) <= ap;
+    const isPend = !over && !busy && !playerOut && isPendingBase(i, 1) && cost(i, 1) <= ap;
     const isEnc = encSet.has(i);
     const cls = 'c o' + t.o
       + (t.wall ? ' wall' : '')
@@ -1323,14 +1324,14 @@ function render() {
       + (actionable ? ' act' : '')
       + encEdgeClasses(i, encSet)
       + (can ? ' can' : '')
-      + (split ? ' can-split' : '')
+      + (isPend ? ' pending-base' : '')
       + (t.base ? ' is-base' : '')
       + (t.def > 0 ? ' has-def' : '')
       + (i === lastIdx ? ' last' : '');
 
     if (c.b.className !== cls) c.b.className = cls;
 
-    const pendingBase = !t.base && !t.tree && !t.wall && t.o > 0 && findMaxBaseNeighbor(i, t.o) !== -1;
+    const pendingBase = t.o > 0 && isPendingBase(i, t.o);
     const mainTxt = t.base
       ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠')
       : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
@@ -1359,8 +1360,8 @@ function render() {
     let tip = showNotation ? coord(i) : '';
     if (t.base) {
       const adjBonus = nb(i).filter(j => g[j].base || g[j].tree).length;
-      const inc = 2 + t.lvl + adjBonus;
-      tip = `${prefix}База ${ROM[t.lvl]}: +${inc} Р/ход` + (adjBonus ? ` (база ${2 + t.lvl} + соседство ${adjBonus})` : '');
+      const inc = t.lvl + adjBonus;
+      tip = `${prefix}База ${ROM[t.lvl]}: +${inc} Р/ход` + (adjBonus ? ` (база ${t.lvl} + соседство ${adjBonus})` : '');
     } else if (t.relic) {
       const rk = RELICS[t.relic];
       tip = `${prefix}Реликвия «${rk.name}»: ${rk.desc}`;
@@ -1923,7 +1924,7 @@ function startHold(i) {
       const t = g[i];
       // Останавливаемся, если цель сменила тип (например, вражеская клетка стала ничейной)
       if (holdMode === 'up' && !(t.o === 1 && t.base && t.lvl < MAXL && isBaseSurrounded(i, 1))) { stopHold(); return; }
-      if (holdMode === 'fort' && !(t.o === 1 && !t.base && !canSplitBase(i, 1))) { stopHold(); return; }
+      if (holdMode === 'fort' && !(t.o === 1 && !t.base && !isPendingBase(i, 1))) { stopHold(); return; }
       if (holdMode === 'def' && !(t.o !== 0 && t.o !== 1)) { stopHold(); return; }
       if (cost(i, 1) > ap) { stopHold(); return; }
       const nextRes = act(i);
@@ -1962,7 +1963,7 @@ function rightClickAct(i) {
     return;
   }
   if (t.o === 1 && !t.base) {
-    if (canSplitBase(i, 1)) { act(i); return; }
+    if (isPendingBase(i, 1)) { act(i); return; }
     for (let k = 0; k < 10 && !over && !busy && !playerOut && ap >= 1; k++) {
       if (act(i) !== 'fort') break;
     }
@@ -2705,7 +2706,7 @@ function renderNetBoard(st) {
       + (actionable ? ' act' : '') + encEdgeClasses(i, encSet) + (actionable && t.o !== st.you ? ' can' : '')
       + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (i === lastIdx ? ' last' : '');
     c.b.className = cls;
-    const pendingBase = !t.base && !t.tree && !t.wall && t.o > 0 && findMaxBaseNeighbor(i, t.o) !== -1;
+    const pendingBase = t.o > 0 && isPendingBase(i, t.o);
     c.m.textContent = t.base ? (t.o === st.you ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
     c.lv.textContent = t.base ? ROM[t.lvl] : '';
     c.d.textContent = t.def > 0 ? String(t.def) : '';

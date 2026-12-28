@@ -525,15 +525,15 @@
             s = 1.6 + adjEB * Q.fw + adjSyn * 0.7 - t.def * 0.55 + Math.random() * 0.35;
             if (s < Q.fth) continue;
           }
-        } else if (findMaxBaseNeighbor(j, who) !== -1) {
-          // Клетка в ожидании превращения в базу I (значок ◷): можно укрепить до следующего хода,
-          // если рядом есть враг или защита ещё невысокая.
+        } else if (t.tree && hasRelic(who, 'flask')) {
+          // Колба всегда приоритетнее укрепления ожидающей клетки
+          s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
+        } else if (!t.tree && findMaxBaseNeighbor(j, who) !== -1) {
+          // Обычная клетка в ожидании превращения в базу I (значок ◷): можно укрепить до следующего хода
           const adjE = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
           if (t.def >= Q.maxDef || (adjE === 0 && t.def >= 1)) continue;
           s = (adjE > 0 ? 3.0 + adjE * Q.fw : 0.9) + adjSyn * 0.6 - t.def * Q.fd + Math.random() * 0.35;
           if (s < Q.fth) continue;
-        } else if (t.tree && hasRelic(who, 'flask')) {
-          s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
         } else {
           const cap = t.tree ? 10 : Q.maxDef;
           if (t.def >= cap) continue;
