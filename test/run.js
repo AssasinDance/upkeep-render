@@ -317,4 +317,55 @@ for (const sz of [24, 32]) {
   assert.deepEqual(sDeltaEmpty.cellDeltas, [], 'Пустое дельта-обновление');
 }
 
+
+// Адаптивный размер пакета ИИ для больших карт
+assert.equal(Shared.aiBatchSizeFor(16), 1);
+assert.equal(Shared.aiBatchSizeFor(24), 10);
+assert.equal(Shared.aiBatchSizeFor(32), 12);
+
+// Сетевые тесты: несколько клиентов, изоляция тумана войны и переподключение по clientId
+{
+  const hostMsgs = [], guestMsgs = [], specMsgs = [];
+  const cHost = { id: 'h1', send: d => hostMsgs.push(JSON.parse(d)) };
+  const cGuest = { id: 'g1', send: d => guestMsgs.push(JSON.parse(d)) };
+  const cSpec = { id: 's1', send: d => specMsgs.push(JSON.parse(d)) };
+  const conns = [cHost, cGuest];
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-MULTI', getConnections: () => conns });
+  rr.N = 12;
+  rr.slots = [
+    { role: 'host', color: 1, strat: 'random', connId: null, clientId: null, ready: true, name: 'Синий' },
+    { role: 'wait', color: 2, strat: 'random', connId: null, clientId: null, ready: false, name: 'Красный' }
+  ];
+  rr.onConnect(cHost, 'cid_host');
+  rr.onConnect(cGuest, 'cid_guest');
+  rr.onMessage(JSON.stringify({ type: 'toggle_ready' }), cGuest);
+  rr.onMessage(JSON.stringify({ type: 'start' }), cHost);
+  assert.equal(rr.started, true);
+
+  // Оба клиента видят свои стартовые снимки с разным личным туманом войны
+  const hLast = hostMsgs[hostMsgs.length - 1];
+  const gLast = guestMsgs[guestMsgs.length - 1];
+  assert.equal(hLast.you, 1);
+  assert.equal(gLast.you, 2);
+  assert.ok(hLast.cells.some(c => c.fog), 'У хоста должен быть туман войны');
+  assert.ok(gLast.cells.some(c => c.fog), 'У гостя должен быть туман войны');
+
+  // Гость отключается (закрыл браузер) и возвращается с тем же clientId -> остаётся в слоте 2!
+  conns.splice(conns.indexOf(cGuest), 1);
+  rr.onClose(cGuest);
+  const cGuestBack = { id: 'g2', send: d => guestMsgs.push(JSON.parse(d)) };
+  conns.push(cGuestBack);
+  rr.onConnect(cGuestBack, 'cid_guest');
+  const gRecon = guestMsgs[guestMsgs.length - 1];
+  assert.equal(gRecon.you, 2, 'Переподключившийся гость должен вернуться в свой слот 2, а не стать наблюдателем');
+  assert.ok(Array.isArray(gRecon.cells) && gRecon.cells.length === 144, 'После переподключения должен прийти полный снимок cells');
+  assert.equal(gRecon.scoreHistoryReset, true, 'После переподключения должна прийти полная история очков');
+
+  // Третий лишний клиент во время активной игры становится наблюдателем (you = 0)
+  conns.push(cSpec);
+  rr.onConnect(cSpec, 'cid_spec');
+  const sLast = specMsgs[specMsgs.length - 1];
+  assert.equal(sLast.you, 0, 'Посторонний клиент во время игры должен быть наблюдателем');
+}
+
 console.log('ALL_TESTS_PASSED', JSON.stringify(wins));

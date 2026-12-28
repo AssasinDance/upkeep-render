@@ -1,5 +1,5 @@
 /* ============================================================================
-   СЕРВЕР КОМНАТЫ «upkeep» НА PARTYKIT (WebSocket)
+   СЕРВЕР КОМНАТ «upkeep» ДЛЯ RENDER (Node.js + ws)
    ----------------------------------------------------------------------------
    Каждая комната (например, UPK-492A) работает как отдельный авторитетный сервер:
      - хранит реальную карту g, отношения rel, очередь ходов и слоты участников;
@@ -633,32 +633,36 @@ class UpkeepRoom {
     let left = this.apFor(who) + this.firstTurnBonus(who), steps = 0, lastMove = -1, visChanged = false;
     let vis = this.getVisibleSet(who);
     let plan = this.makeAiPlan(who, left, vis);
+    const batch = Shared.aiBatchSizeFor(this.N);
     const tick = () => {
       if (this.matchId !== mid || this.over || !this.started) return;
-      if (Shared.shouldRefreshPlan(plan, lastMove, this.g, who, steps, visChanged)) { vis = this.getVisibleSet(who); plan = this.makeAiPlan(who, left, vis); visChanged = false; }
-      const mv = left >= 0 && steps++ < Shared.AI_MAX_STEPS ? this.pickBotMove(who, left, plan, vis) : null;
-      if (mv === null) {
-        this.stepNextOwner();
-        if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
-        this.broadcastState();
-        this.maybeRunBots();
-        return;
+      for (let bi = 0; bi < batch && !this.over; bi++) {
+        if (Shared.shouldRefreshPlan(plan, lastMove, this.g, who, steps, visChanged)) { vis = this.getVisibleSet(who); plan = this.makeAiPlan(who, left, vis); visChanged = false; }
+        const mv = left >= 0 && steps++ < Shared.AI_MAX_STEPS ? this.pickBotMove(who, left, plan, vis) : null;
+        if (mv === null) {
+          this.stepNextOwner();
+          if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
+          this.broadcastState();
+          this.maybeRunBots();
+          return;
+        }
+        const best = mv.cell;
+        lastMove = best;
+        const prevOwner = this.g[best].o;
+        const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
+        left -= mv.cost;
+        const { r, src } = this.applyAction(best, who);
+        let relNote = '';
+        if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
+          const d = this.penalizeRelation(prevOwner, who, this.g[best], prevBaseLvl);
+          relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
+        }
+        this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote, src >= 0 ? [best, src] : [best]);
+        if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
+        if (r === 'take' || r === 'up' || r === 'split' || r === 'enclose' || r === 'alchemy' || r === 'tree2base') visChanged = true;
+        this.lastIdx = best;
+        if (this.checkWinner()) { this.broadcastState(); return; }
       }
-      const best = mv.cell;
-      lastMove = best;
-      const prevOwner = this.g[best].o;
-      const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
-      left -= mv.cost;
-      const { r, src } = this.applyAction(best, who);
-      let relNote = '';
-      if (r === 'strip' && prevOwner > 0 && prevOwner !== who) {
-        const d = this.penalizeRelation(prevOwner, who, this.g[best], prevBaseLvl);
-        relNote = ` (отн. -${d} → ${this.rel[prevOwner][who]})`;
-      }
-      this.addLog(who, this.describe(who, best, r, prevOwner, src) + relNote, src >= 0 ? [best, src] : [best]);
-      if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
-      this.lastIdx = best;
-      this.checkWinner();
       this.broadcastState();
       if (!this.over) this.botTimer = setTimeout(tick, speeds[this.spdIdx] ?? 220);
     };
@@ -806,7 +810,7 @@ class UpkeepRoom {
     }
   }
 
-  /* --- Обработчики WebSocket-событий PartyKit --- */
+  /* --- Обработчики WebSocket-событий комнаты --- */
   onConnect(conn, clientId = null) {
     // 1) Приоритетное переподключение по постоянному clientId (работает и в лобби, и в активной игре!)
     if (clientId) {

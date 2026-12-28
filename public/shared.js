@@ -146,6 +146,14 @@
   }
 
   /* Количество стен: меньше на малых и средних сетках для простора манёвра и контуров */
+  /* Адаптивный размер пакета действий ИИ за один тик таймера:
+     на больших картах (24×24 и 32×32) выполняем 10–12 действий перед обновлением интерфейса. */
+  function aiBatchSizeFor(N) {
+    if (N >= 32) return 12;
+    if (N >= 24) return 10;
+    return 1;
+  }
+
   function wallCountFor(N) {
     if (N <= 6) return Math.round(N * N * 0.16);
     if (N <= 8) return Math.round(N * N * 0.18);
@@ -595,7 +603,7 @@
   return {
     ROM, MAXL, MAX_ROUNDS, AI_MAX_STEPS, COLN, RELIC_KEYS, RELICS, S,
     shuffle, getNeighborsTable, neighbors,
-    firstTurnBonus, colLabel, wallCountFor, encEdgeClasses,
+    firstTurnBonus, colLabel, aiBatchSizeFor, wallCountFor, encEdgeClasses,
     findEnclosedCells, buildEnclosedCache, getEnclosedComponentAt, isCellInEnclosed, simulateEnclosure,
     countDisconnectedIfRemoved, chokepointValue, lookaheadBonus,
     shouldRefreshPlan, makeAiPlan, chooseBotMove
