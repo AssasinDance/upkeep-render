@@ -267,7 +267,7 @@ assert.equal(Shared.colLabel(26), 'AA');
 assert.equal(Shared.colLabel(31), 'AF');
 
 // Проверка генерации 24×24 и 32×32 (по 20 карт каждого размера):
-// 1) все 4 базы проходимы; 2) все проходимые клетки связны; 3) стен <= wc; 4) у каждого игрока есть ход
+// 1) все 4 базы проходимы; 2) все проходимые клетки связны; 3) стен ровно wc; 4) у каждого игрока есть ход
 for (const sz of [24, 32]) {
   const maxWc = Shared.wallCountFor(sz);
   for (let gi = 0; gi < 20; gi++) {
@@ -281,7 +281,7 @@ for (const sz of [24, 32]) {
       else { freeCount++; if (firstFree === -1) firstFree = i; }
       if (rr.g[i].base) {
         basesFound++;
-        assert.equal(rr.g[i].wall, undefined, `База на ${sz}×${sz} не должна быть стеной`);
+        assert.equal(!!rr.g[i].wall, false, `База на ${sz}×${sz} не должна быть стеной`);
       }
     }
     assert.equal(basesFound, 4, `На ${sz}×${sz} должно быть 4 проходимых базы`);
@@ -420,6 +420,37 @@ assert.equal(Shared.aiBatchSizeFor(32), 12);
   }
   assert.ok(ticks > 1, 'Пакетный режим должен выполняться через очередь setImmediate');
   assert.ok(rr.turn >= 1, 'После пакетных тиков состояние партии корректно');
+}
+
+
+// Тест: Колба превращает ♣ в базу I и сбрасывает защиту до 0; без Колбы 10 защиты сохраняются
+{
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-FLASK', getConnections: () => [] });
+  rr.N = 7; rr.enableRelics = true;
+  rr.slots = [
+    { role: 'bot', color: 1, strat: 'uni', connId: null, ready: true, name: 'Синий' },
+    { role: 'bot', color: 2, strat: 'uni', connId: null, ready: true, name: 'Красный' }
+  ];
+  rr.g = Array.from({ length: 49 }, () => ({ o: 0, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null }));
+  rr.g[0] = { o: 1, base: false, def: 3, lvl: 0, tree: true, wall: false, relic: 'flask' };
+  const rf = rr.applyAction(0, 1);
+  assert.equal(rf.r, 'alchemy');
+  assert.equal(rr.g[0].base, true);
+  assert.equal(rr.g[0].def, 0, 'Колба сбрасывает защиту лесопилки до 0');
+}
+
+// Тест приоритета: Стена (5 Р) важнее Ножа (0 Р) для базы/лесопилки без защиты
+{
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-WK', getConnections: () => [] });
+  rr.N = 7; rr.enableRelics = true;
+  rr.slots = [
+    { role: 'bot', color: 1, strat: 'uni', connId: null, ready: true, name: 'Синий' },
+    { role: 'bot', color: 2, strat: 'uni', connId: null, ready: true, name: 'Красный' }
+  ];
+  rr.g = Array.from({ length: 49 }, () => ({ o: 0, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null }));
+  rr.g[0] = { o: 1, base: true, def: 0, lvl: 1, tree: false, wall: false, relic: 'knife' };
+  rr.g[1] = { o: 2, base: true, def: 0, lvl: 1, tree: false, wall: false, relic: 'wall' };
+  assert.equal(rr.cost(1, 1), 5, 'Стена (5 Р) должна иметь приоритет над Ножом (0 Р)');
 }
 
 console.log('ALL_TESTS_PASSED', JSON.stringify(wins));

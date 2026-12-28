@@ -40,7 +40,7 @@ class UpkeepRoom {
     // Параметры лобби (до старта партии)
     this.N = 8;
     this.enableRelics = false;
-    this.spdIdx = 0; // 0: 1× (200ms), 1: 3× (60ms), 2: Мгнов. (0ms)
+    this.spdIdx = 0; // Серверные интервалы: 0: 1× (220ms), 1: 3× (65ms), 2: Мгнов. (0ms)
     this.botTimer = null;
     this.matchId = 0;
     this.slots = [
@@ -108,6 +108,7 @@ class UpkeepRoom {
     if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
     if (t.o !== who && !t.wall && Shared.isCellInEnclosed(this.g, this.N, i, who, encCache)) return 0;
     if (t.o !== 0 && t.o !== who && t.def === 0) {
+      // Стена (5 Р) имеет приоритет над Ножом (0 Р) для баз и лесопилок без защиты
       if ((t.base || t.tree) && this.hasRelic(t.o, 'wall')) return 5;
       if (this.hasRelic(who, 'knife')) return 0;
     }
@@ -337,7 +338,7 @@ class UpkeepRoom {
       }
     } else {
       // Для больших карт (N > 16) строим протяжённые линейные хребты вместо округлых куч:
-      // случайный луч длиной 6–18 клеток с редкими поворотами на 90° и проходами между хребтами.
+      // случайный луч длиной 6 + floor(random * max(8, floor(N / 2))) с редкими поворотами на 90°.
       const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
       let placed = 0, ridges = 0;
       while (placed < wc && ridges < wc) {
@@ -371,7 +372,7 @@ class UpkeepRoom {
 
     this.activeRelicKeys = [];
     if (this.enableRelics) {
-      // 5 реликвий только на больших сетках (12×12+); средним — 3, малым — 1
+      // Число реликвий: N<=6 → 1, N<=10 → 3, N>=11 → 5
       const jitter = N <= 6 ? 1 : 2;
       const anchors = N <= 6
         ? [[N / 2 | 0, N / 2 | 0]]
@@ -1101,7 +1102,7 @@ class UpkeepRoom {
    ----------------------------------------------------------------------------
    Раздаёт public/index.html по HTTP, отвечает 200 OK на /health и управляет
    изолированными комнатами UpkeepRoom на маршруте /parties/main/<ROOM_CODE>
-   (и /ws/<ROOM_CODE>). Пустые комнаты очищаются через 10 минут.
+   (и /ws/<ROOM_CODE>). Пустые комнаты очищаются через 30 минут.
    ============================================================================ */
 const INDEX_HTML = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'));
 const INDEX_HTML_GZ = zlib.gzipSync(INDEX_HTML);
@@ -1125,7 +1126,7 @@ function getOrCreateRoom(roomId) {
   return entry;
 }
 
-/* Автоматическая уборка пустых комнат раз в минуту (через 10 мин простоя) */
+/* Автоматическая уборка пустых комнат раз в минуту (через 30 мин простоя) */
 setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of rooms.entries()) {
