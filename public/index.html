@@ -2801,6 +2801,7 @@ function cloneState() {
     ap, turn, activeOwner, tutStepIdx,
     activeRelicKeys: [...activeRelicKeys],
     totalRelics,
+    rel: rel.map(row => [...row]),
     actionMult, clickMode, rectStart, rectHover
   };
 }
@@ -2813,6 +2814,7 @@ function restoreState(snap) {
   tutStepIdx = snap.tutStepIdx;
   activeRelicKeys = [...snap.activeRelicKeys];
   totalRelics = snap.totalRelics;
+  if (Array.isArray(snap.rel)) rel = snap.rel.map(row => [...row]);
   if (typeof snap.actionMult === 'number') actionMult = snap.actionMult;
   if (typeof snap.clickMode === 'string') clickMode = snap.clickMode;
   rectStart = typeof snap.rectStart === 'number' ? snap.rectStart : -1;
@@ -2969,7 +2971,7 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 12 · Кнопки множителя (×1 / ×5 / ×10 / ×30)',
-    text: 'Под полем есть кнопки выбора, сколько ресурсов тратить за один клик: ×1, ×5, ×10 и ×30 (и переключатель режима: классический или выбор области 2 кликами). Сейчас у вас 2 ресурса — нажмите на D4, чтобы влить оба.',
+    text: 'Под полем есть кнопки выбора, сколько ресурсов тратить за один клик: ×1, ×5, ×10 и ×30 (работают с учётом доступных ресурсов). Выберите ×5 и нажмите на D4 — вольются оба оставшихся ресурса.',
     target: () => tAt(3, 3), // D4 (def: 0 -> 2, ap -> 0 -> ход бота!)
     repeatUntil: () => ap === 0,
     // Бот честно: снимает 2 защиты с D4, снимает цвет с D4, ЗАХВАТЫВАЕТ D4,
@@ -3101,7 +3103,7 @@ function advanceTutorialStep(step) {
       renderTutorialBoardOnly();
       playSfx('win');
       $('tut-step').textContent = 'Обучение пройдено!';
-      $('tut-text').textContent = 'Вы освоили все механики upkeep и испытали Таран в деле. Нажмите «Выйти», чтобы сыграть партию.';
+      $('tut-text').textContent = 'Вы освоили основные механики upkeep и испытали Таран в деле. Нажмите «Выйти», чтобы сыграть партию.';
       $('msg').textContent = 'Все шаги выполнены.';
       return;
     }
@@ -3129,6 +3131,11 @@ function startTutorial() {
   tutActive = true;
   tutStepIdx = 0;
   tutHistory = [];
+  actionMult = 1;
+  clickMode = 'classic';
+  rectStart = -1;
+  rectHover = -1;
+  syncToolButtons();
   showNotation = true;
   showLogs = false;
   enableRelics = true;
@@ -3277,7 +3284,7 @@ $('tut-back').onclick = prevTutorialStep;
 $('tut-exit').onclick = exitTutorial;
 
 
-/* --- Кнопки множителя (×1, ×10, ×50, ×100) и площади (1×1, 3×3, 5×5, 7×7) --- */
+/* --- Кнопки множителя (×1, ×5, ×10, ×30) и режима клика (classic / rect) --- */
 document.querySelectorAll('#mult-bar .tbtn').forEach(btn => {
   btn.onclick = () => {
     actionMult = +btn.dataset.mult || 1;

@@ -188,12 +188,14 @@ Math.random = _origRandom;
     closest(){ return el(); }, focus(){},
     innerHTML: '', textContent: '', value: '7', checked: false, disabled: false, className: ''
   });
+  const multBtns = ['1','5','10','30'].map(v => Object.assign(el(), { dataset: { mult: v } }));
+  const modeBtns = ['classic','rect'].map(v => Object.assign(el(), { dataset: { mode: v } }));
   const elems = new Map();
   const $ = id => { if (!elems.has(id)) elems.set(id, el()); return elems.get(id); };
   const cCtx = vm.createContext({
     document: {
       getElementById: $, createElement: () => el(),
-      documentElement: { style: { setProperty(){} } }, querySelectorAll: () => [], addEventListener(){}
+      documentElement: { style: { setProperty(){} } }, querySelectorAll: sel => sel === '#mult-bar .tbtn' ? multBtns : (sel === '#mode-bar .mode-btn' ? modeBtns : []), addEventListener(){}
     },
     window: { UpkeepShared: Shared, addEventListener(){}, AudioContext: null, webkitAudioContext: null, location: { protocol: 'https:', host: 'example.com' } },
     localStorage: { getItem(){ return null; }, setItem(){} },
@@ -210,9 +212,12 @@ Math.random = _origRandom;
     .replace(/function pulseCell[\s\S]*?\n\}/, 'function pulseCell(){}')
     .replace(/function renderRelicBar[\s\S]*?\n\}/, 'function renderRelicBar(){}')
     .replace(/connectNetRoom\([^)]*\);/g, '');
+  cCtx.multBtns = multBtns; cCtx.modeBtns = modeBtns;
   vm.runInContext(patched, cCtx);
   vm.runInContext(`
-    tutActive = true; tutStepIdx = 0; tutHistory = []; enableRelics = true;
+    actionMult = 30; clickMode = 'rect';
+    startTutorial();
+    if (actionMult !== 1 || clickMode !== 'classic') throw new Error('startTutorial должен сбрасывать множитель и режим');
     TUT_STEPS[0].setup();
     // Используем НАСТОЯЩИЙ playScriptedBot() без подмены (теперь в нём реальные canAct и botAp!)
     for (let i = 0; i < TUT_STEPS.length; i++) {
@@ -230,15 +235,18 @@ Math.random = _origRandom;
         if (denied !== null || ap !== 0) throw new Error('Действие без AP должно отклоняться');
         ap = prevAp;
         // Проверка сохранения actionMult при откате Назад
-        actionMult = 5;
+        actionMult = 5; rel[2][1] = 17;
         handleTutorialClick(s.target());
+        rel[2][1] = 3;
         prevTutorialStep();
         if (actionMult !== 5) throw new Error('Назад должен сохранять выбранный actionMult');
+        if (rel[2][1] !== 17) throw new Error('Назад должен восстанавливать матрицу отношений rel');
         actionMult = 1;
       }
       if (i === 22) {
         // Шаг 23 (лесопилка D1 → База I): проверяем настоящую работу множителя ×10 за ОДИН клик!
-        actionMult = 10;
+        document.querySelectorAll('#mult-bar .tbtn')[2].onclick();
+        if (actionMult !== 10) throw new Error('Клик по кнопке data-mult=10 должен ставить actionMult=10');
         handleTutorialClick(s.target());
         if (!g[tAt(0, 3)].base) throw new Error('×10 должен превратить D1 в базу I за один клик');
         actionMult = 1;
@@ -247,6 +255,8 @@ Math.random = _origRandom;
       while (tutStepIdx === i) handleTutorialClick(s.target());
     }
     if (handleTutorialClick(tAt(0,6)) !== 'enclose') throw new Error('Bonus contour failed');
+    document.querySelectorAll('#mode-bar .mode-btn')[1].onclick();
+    if (clickMode !== 'rect') throw new Error('Клик по кнопке режима rect должен переключать clickMode');
   `, cCtx);
 }
 
