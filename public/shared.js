@@ -124,7 +124,7 @@
 
   /* Компенсация преимущества первого хода:
      - дуэль (playerCount === 2): +2 второму игроку;
-     - 3+ игроков: +1/+2/+3 игрокам 2/3/4 на первом раунде. */
+     - 3+ игроков: 0 / 0 / +1 / +2 (по месту в turnOrder) на первом раунде. */
   /* Компенсация позднего старта на 1-м раунде:
      - дуэль (playerCount === 2): +2 второму игроку;
      - 3+ игроков: 1-му = 0, 2-му = 0, 3-му = +1, 4-му и далее = +2. */
@@ -358,6 +358,29 @@
     return Math.min(7.5, score);
   }
 
+  /* Превращает ожидающие клетки (рядом с окружённой базой V уровня) в базы I
+     в начале хода их владельца who. Накопленная защита сохраняется. */
+  function promotePendingBases(g, N, who, isBaseSurroundedFn) {
+    const nbTbl = getNeighborsTable(N);
+    const toPromote = [];
+    for (let i = 0; i < g.length; i++) {
+      const t = g[i];
+      if (t.o !== who || t.wall || t.base || t.tree) continue;
+      const nbs = nbTbl[i];
+      const hasMaxNeighbor = nbs.some(j => {
+        const nt = g[j];
+        return nt.o === who && nt.base && nt.lvl === MAXL && isBaseSurroundedFn(j, who);
+      });
+      if (hasMaxNeighbor) toPromote.push(i);
+    }
+    for (let k = 0; k < toPromote.length; k++) {
+      const t = g[toPromote[k]];
+      t.base = true;
+      t.lvl = 1; // Защита t.def сохраняется!
+    }
+    return toPromote;
+  }
+
   /* Единое правило обновления плана ИИ (одинаковое для клиента и сервера) */
   function shouldRefreshPlan(plan, lastMove, g, who, steps, visChanged = false) {
     if (!plan) return true;
@@ -503,10 +526,12 @@
             if (s < Q.fth) continue;
           }
         } else if (findMaxBaseNeighbor(j, who) !== -1) {
-          // Бесплатная база I рядом с V уровнем (0 Р): высокий приоритет расширения сети баз
-          const mapSplitBoost = N >= 16 ? 4.0 : N >= 12 ? 2.4 : 1.2;
-          s = Q.split + mapSplitBoost + adjSyn * 4.2 + Math.min(2.5, t.def * 0.4) - (anyBaseThreatened ? 3.5 : 0) + Math.random() * 0.35;
-          if (s < Q.splitMin) continue;
+          // Клетка в ожидании превращения в базу I (значок ◷): можно укрепить до следующего хода,
+          // если рядом есть враг или защита ещё невысокая.
+          const adjE = nbs.filter(k => g[k].o !== 0 && g[k].o !== who).length;
+          if (t.def >= Q.maxDef || (adjE === 0 && t.def >= 1)) continue;
+          s = (adjE > 0 ? 3.0 + adjE * Q.fw : 0.9) + adjSyn * 0.6 - t.def * Q.fd + Math.random() * 0.35;
+          if (s < Q.fth) continue;
         } else if (t.tree && hasRelic(who, 'flask')) {
           s = 9.5 + adjSyn * 2.8 + Math.random() * 0.35;
         } else {
@@ -606,6 +631,6 @@
     firstTurnBonus, colLabel, aiBatchSizeFor, wallCountFor, encEdgeClasses,
     findEnclosedCells, buildEnclosedCache, getEnclosedComponentAt, isCellInEnclosed, simulateEnclosure,
     countDisconnectedIfRemoved, chokepointValue, lookaheadBonus,
-    shouldRefreshPlan, makeAiPlan, chooseBotMove
+    promotePendingBases, shouldRefreshPlan, makeAiPlan, chooseBotMove
   };
 });

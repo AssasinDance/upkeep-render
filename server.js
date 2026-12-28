@@ -105,7 +105,6 @@ class UpkeepRoom {
     const t = this.g[i];
     if (t.wall) return this.hasRelic(who, 'pick') ? 0 : 99;
     if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
-    if (t.o === who && !t.base && !t.wall && this.findMaxBaseNeighbor(i, who) !== -1) return 0;
     if (t.o !== who && !t.wall && Shared.isCellInEnclosed(this.g, this.N, i, who, encCache)) return 0;
     if (t.o !== 0 && t.o !== who && t.def === 0) {
       if ((t.base || t.tree) && this.hasRelic(t.o, 'wall')) return 5;
@@ -132,7 +131,7 @@ class UpkeepRoom {
     }
     return income;
   }
-  /* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
+  /* Компенсация первого хода: в дуэли +2 второму; на 3+ игроков 0/0/+1/+2 по turnOrder */
   firstTurnBonus(who) {
     const orderIdx = this.turnOrder && this.turnOrder.length ? this.turnOrder.indexOf(who) + 1 : who;
     return Shared.firstTurnBonus(this.turn, orderIdx, this.slots.length);
@@ -444,24 +443,12 @@ class UpkeepRoom {
       if (t.base) {
         if (t.lvl < MAXL) {
           t.lvl++; t.def++;
-          if (t.lvl === MAXL) {
-            for (const j of this.nb(i)) {
-              const nt = this.g[j];
-              if (!nt.wall && nt.o === who && !nt.base && !nt.tree) {
-                nt.base = true; nt.lvl = 1; // Защита целевой клетки сохраняется
-              }
-            }
-          }
+          // Соседние клетки получат статус ожидания (◷) и станут базами I в начале следующего хода.
           return { r: 'up', src: -1 };
         }
         t.def++; return { r: 'fort', src: -1 };
       }
-      const srcBase = this.findMaxBaseNeighbor(i, who);
-      if (srcBase !== -1) {
-        // Уровень 5 исходной базы И защита целевой клетки сохраняются!
-        t.base = true; t.lvl = 1;
-        return { r: 'split', src: srcBase };
-      }
+      // Ожидающие клетки рядом с базой V можно укреплять; в базу I они превратятся в начале следующего хода.
       if (t.tree && this.hasRelic(who, 'flask')) {
         t.tree = false; t.base = true; t.lvl = 1; t.def = 0;
         return { r: 'alchemy', src: -1 };
@@ -544,6 +531,15 @@ class UpkeepRoom {
     return false;
   }
 
+  promotePendingBases(who) {
+    const promoted = Shared.promotePendingBases(this.g, this.N, who, (i, w) => this.isBaseSurrounded(i, w));
+    if (promoted.length) {
+      const detail = promoted.map(i => this.coord(i)).join(', ');
+      this.addLog(who, `${COLN[this.slots[who - 1].color]}: новые базы I готовы (${detail})`, promoted);
+    }
+    return promoted;
+  }
+
   advanceTurn() {
     if (this.over || !this.started) return;
     if (!this.turnOrder || this.turnOrder.length !== this.slots.length) {
@@ -566,6 +562,7 @@ class UpkeepRoom {
       if (this.cnt(next) > 0) break;
     }
     this.activeOwner = next;
+    this.promotePendingBases(next);
     this.ap = this.apFor(next) + this.firstTurnBonus(next);
     // Сбрасываем выделение последней клетки при передаче хода живому игроку
     if (this.slots[next - 1].role !== 'bot') this.lastIdx = -1;
@@ -606,24 +603,63 @@ class UpkeepRoom {
     const delay = speeds[this.spdIdx] ?? 220;
 
     if (delay === 0) {
-      // Мгновенный режим: отдаём управление через setImmediate между ходами ботов,
-      // чтобы большие поля (16×16) не блокировали другие комнаты.
+      // Мгновенный режим: выполняем действия ботов пакетами через setImmediate(),
+      // чтобы даже на 24×24 и 32×32 не блокировать цикл событий Node.js для других комнат.
+      const chunkSize = Math.max(10, Shared.aiBatchSizeFor(this.N));
+      let curWho = this.activeOwner;
+      let left = this.apFor(curWho) + this.firstTurnBonus(curWho);
+      let steps = 0, lastMove = -1, visChanged = false;
+      let vis = this.getVisibleSet(curWho);
+      let plan = this.makeAiPlan(curWho, left, vis);
+
       const stepInstant = () => {
         if (this.matchId !== mid || this.over || !this.started) return;
-        if (this.slots[this.activeOwner - 1].role === 'bot') {
-          this.runBotTurnInstant(this.activeOwner);
-          if (!this.over) this.stepNextOwner();
+        if (this.slots[this.activeOwner - 1].role !== 'bot') {
+          this.lastIdx = -1;
           this.broadcastState();
-          if (!this.over && this.slots[this.activeOwner - 1].role === 'bot') {
-            this.botTimer = setImmediate(stepInstant);
-          } else if (this.slots[this.activeOwner - 1].role !== 'bot') {
-            this.lastIdx = -1;
-            this.broadcastState();
-          }
           return;
         }
-        if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
-        this.broadcastState();
+        for (let bi = 0; bi < chunkSize && !this.over; bi++) {
+          if (Shared.shouldRefreshPlan(plan, lastMove, this.g, curWho, steps, visChanged)) {
+            vis = this.getVisibleSet(curWho);
+            plan = this.makeAiPlan(curWho, left, vis);
+            visChanged = false;
+          }
+          const mv = left >= 0 && steps++ < Shared.AI_MAX_STEPS ? this.pickBotMove(curWho, left, plan, vis) : null;
+          if (mv === null) {
+            this.stepNextOwner();
+            if (this.over || this.slots[this.activeOwner - 1].role !== 'bot') {
+              if (this.slots[this.activeOwner - 1].role !== 'bot') this.lastIdx = -1;
+              this.broadcastState();
+              return;
+            }
+            curWho = this.activeOwner;
+            left = this.apFor(curWho) + this.firstTurnBonus(curWho);
+            steps = 0; lastMove = -1; visChanged = false;
+            vis = this.getVisibleSet(curWho);
+            plan = this.makeAiPlan(curWho, left, vis);
+            this.broadcastState();
+            this.botTimer = setImmediate(stepInstant);
+            return;
+          }
+          const best = mv.cell;
+          lastMove = best;
+          const prevOwner = this.g[best].o;
+          const prevBaseLvl = this.g[best].base ? this.g[best].lvl : 0;
+          left -= mv.cost;
+          const { r, src } = this.applyAction(best, curWho);
+          let relNote = '';
+          if (r === 'strip' && prevOwner > 0 && prevOwner !== curWho) {
+            const d = this.penalizeRelation(prevOwner, curWho, this.g[best], prevBaseLvl);
+            relNote = ` (отн. -${d} → ${this.rel[prevOwner][curWho]})`;
+          }
+          this.addLog(curWho, this.describe(curWho, best, r, prevOwner, src) + relNote, src >= 0 ? [best, src] : [best]);
+          if (r === 'strip' || r === 'enclose') this.pruneDisconnected();
+          if (r === 'take' || r === 'up' || r === 'split' || r === 'enclose' || r === 'alchemy' || r === 'tree2base') visChanged = true;
+          this.lastIdx = best;
+          if (this.checkWinner()) { this.broadcastState(); return; }
+        }
+        this.botTimer = setImmediate(stepInstant);
       };
       this.botTimer = setImmediate(stepInstant);
       return;
@@ -690,6 +726,7 @@ class UpkeepRoom {
       if (this.cnt(next) > 0) break;
     }
     this.activeOwner = next;
+    this.promotePendingBases(next);
     this.ap = this.apFor(next) + this.firstTurnBonus(next);
     this.lastMsg = `Ход: ${COLN[this.slots[next - 1].color]}`;
   }

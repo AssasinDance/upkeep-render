@@ -870,7 +870,6 @@ function cost(i, who, encCache = null) {
   const t = g[i];
   if (t.wall) return hasRelic(who, 'pick') ? 0 : 99;
   if (t.o === who && t.base) return t.lvl < MAXL ? t.lvl : 1;
-  if (t.o === who && !t.base && !t.wall && findMaxBaseNeighbor(i, who) !== -1) return 0;
   if (t.o !== who && !t.wall && isCellInEnclosed(i, who, encCache)) return 0;
   if (t.o !== 0 && t.o !== who && t.def === 0) {
     if ((t.base || t.tree) && hasRelic(t.o, 'wall')) return 5;
@@ -920,7 +919,7 @@ function apFor(who) {
   }
   return income;
 }
-/* Компенсация первого хода: +1/+2/+3 ресурса игрокам 2/3/4 на 1-м раунде */
+/* Компенсация первого хода: в дуэли +2 второму; на 3+ игроков 0/0/+1/+2 по turnOrder */
 function firstTurnBonus(who) {
   const orderIdx = turnOrder.length ? turnOrder.indexOf(who) + 1 : who;
   return window.UpkeepShared.firstTurnBonus(turn, orderIdx, PL);
@@ -1331,9 +1330,10 @@ function render() {
 
     if (c.b.className !== cls) c.b.className = cls;
 
+    const pendingBase = !t.base && !t.tree && !t.wall && t.o > 0 && findMaxBaseNeighbor(i, t.o) !== -1;
     const mainTxt = t.base
       ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠')
-      : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
+      : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
     if (c.m.textContent !== mainTxt) c.m.textContent = mainTxt;
 
     const lvTxt = t.base ? ROM[t.lvl] : '';
@@ -1603,7 +1603,7 @@ function start() {
 
   $('rules').innerHTML =
     '<b>Доход:</b> 1 + (ур. + соседние базы/♣) с каждой базы + 1 с каждой ♣.<br>' +
-`<b>Действия:</b> клик — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с V — новая база I бесплатно (0 Р, ставится и автоматически при апе до V); ♣ с 10 защиты → база I (защита сохраняется). Снизу — множитель ×1..×30 и режим выбора области (2 клика).<br>` +
+`<b>Действия:</b> клик — захват/ослабление/укрепление (1 Р); база — апгрейд с защитой (до V, дальше +защита); рядом с окружённой базой V клетки получают значок ◷ и становятся базами I в начале следующего хода (можно укреплять); ♣ с 10 защиты → база I (защита сохраняется). Снизу — множитель ×1..×30 и режим выбора области (2 клика).<br>` +
     `<b>Правила:</b> выделенный контур без врагов захватывается бесплатно (0 Р); без связи с базой или ♣ клетки теряют захват. Победа — вся сетка или лидер по клеткам после ${window.UpkeepShared.MAX_ROUNDS} раундов.`;
 
   if (activeOwner === 1) {
@@ -1805,26 +1805,13 @@ function apply(i, who) {
       if (t.lvl < MAXL) {
         t.lvl++;
         t.def++; // Защита растёт вместе с уровнем базы
-        if (t.lvl === MAXL) {
-          for (const j of nb(i)) {
-            const nt = g[j];
-            if (!nt.wall && nt.o === who && !nt.base && !nt.tree) {
-              nt.base = true; nt.lvl = 1; // Защита целевой клетки сохраняется
-            }
-          }
-        }
+        // Соседние клетки получат значок ожидания (◷) и станут базами I в начале следующего хода.
         return { r: 'up', src: -1 };
       }
       t.def++; // На V уровне база укрепляется как обычная клетка
       return { r: 'fort', src: -1 };
     }
-    const srcBase = findMaxBaseNeighbor(i, who);
-    if (srcBase !== -1) {
-      // Уровень 5 исходной базы И защита целевой клетки сохраняются!
-      t.base = true;
-      t.lvl = 1;
-      return { r: 'split', src: srcBase };
-    }
+    // Ожидающие клетки рядом с базой V можно укреплять; в базу I они превратятся в начале следующего хода.
     if (t.tree && hasRelic(who, 'flask')) {
       t.tree = false;
       t.base = true;
@@ -2134,7 +2121,6 @@ function aiTurn(who, done) {
       if (r === 'strip' || r === 'enclose') logDropped(pruneDisconnected());
       // Обновляем видимость после захвата/апгрейда (туман войны открывается по ходу)
       if (r === 'take' || r === 'up' || r === 'split' || r === 'enclose' || r === 'alchemy' || r === 'tree2base') {
-        vis = getVisibleSet(who);
         visChanged = true;
       }
       pulseCell(best);
@@ -2174,7 +2160,6 @@ function aiTurn(who, done) {
     addLog(who, describeAction(who, best, r, prevOwner, src) + relNote);
     if (r === 'strip' || r === 'enclose') logDropped(pruneDisconnected());
     if (r === 'take' || r === 'up' || r === 'split' || r === 'enclose' || r === 'alchemy' || r === 'tree2base') {
-      vis = getVisibleSet(who);
       animVisChanged = true;
     }
     pulseCell(best);
@@ -2236,6 +2221,11 @@ function advanceLocalTurnOrder(id, cb) {
     const cand = turnOrder[turnPos];
     if (cnt(cand) > 0) {
       activeOwner = cand;
+      const promoted = window.UpkeepShared.promotePendingBases(g, N, activeOwner, (i, w) => isBaseSurrounded(i, w));
+      if (promoted.length) {
+        const whoTxt = activeOwner === 1 ? 'Вы' : NAMES[activeOwner];
+        addLog(activeOwner, `${whoTxt}: новые базы I готовы (${promoted.map(coord).join(', ')})`);
+      }
       ap = apFor(activeOwner) + firstTurnBonus(activeOwner);
       setTimeout(cb, SPEEDS[spdIdx].round);
       return;
@@ -2715,7 +2705,8 @@ function renderNetBoard(st) {
       + (actionable ? ' act' : '') + encEdgeClasses(i, encSet) + (actionable && t.o !== st.you ? ' can' : '')
       + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (i === lastIdx ? ' last' : '');
     c.b.className = cls;
-    c.m.textContent = t.base ? (t.o === st.you ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
+    const pendingBase = !t.base && !t.tree && !t.wall && t.o > 0 && findMaxBaseNeighbor(i, t.o) !== -1;
+    c.m.textContent = t.base ? (t.o === st.you ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
     c.lv.textContent = t.base ? ROM[t.lvl] : '';
     c.d.textContent = t.def > 0 ? String(t.def) : '';
     let cornerSyms = ['', '', '', ''];
@@ -2982,9 +2973,9 @@ const TUT_STEPS = [
     target: () => tAt(3, 1) // B4 (cost 4)
   },
   {
-    title: 'Шаг 10 · Новая база рядом с V уровнем',
-    text: 'При апе B4 до V уровня базы I автоматически и бесплатно появились на соседних клетках (включая C4, защита СОХРАНЯЕТСЯ). Улучшите новую базу C4 до II уровня за 1 ресурс.',
-    target: () => tAt(3, 2) // C4 (keeps def: 1, B4 stays V!)
+    title: 'Шаг 10 · Расширение базы (ожидание ◷)',
+    text: 'На соседних с окружённой базой V клетках (включая C4) появился значок часов ◷ — в начале вашего следующего хода они автоматически станут базами I с сохранением защиты. Пока можно укрепить C4 за 1 ресурс.',
+    target: () => tAt(3, 2) // C4 (fortifies def: 1 -> 2, pending Base I!)
   },
   {
     title: 'Шаг 11 · Синергия баз и лесопилок',
@@ -3134,6 +3125,7 @@ function advanceTutorialStep(step) {
     $('msg').textContent = 'Ход: красный…';
     playScriptedBot(step.botMoves(), () => {
       turn++;
+      window.UpkeepShared.promotePendingBases(g, N, 1, (i, w) => isBaseSurrounded(i, w));
       ap = apFor(1);
       $('msg').textContent = 'Ваш ход.';
       finishAdvance();

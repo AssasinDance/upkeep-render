@@ -285,7 +285,7 @@ for (const sz of [24, 32]) {
       }
     }
     assert.equal(basesFound, 4, `На ${sz}×${sz} должно быть 4 проходимых базы`);
-    assert.ok(walls <= maxWc, `На ${sz}×${sz} стен ${walls} > лимита ${maxWc}`);
+    assert.equal(walls, maxWc, `На ${sz}×${sz} стен ${walls} !== целевого ${maxWc}`);
     // Проверяем связность всех проходимых клеток
     const seen = new Uint8Array(rr.g.length);
     const q = [firstFree]; seen[firstFree] = 1;
@@ -366,6 +366,60 @@ assert.equal(Shared.aiBatchSizeFor(32), 12);
   rr.onConnect(cSpec, 'cid_spec');
   const sLast = specMsgs[specMsgs.length - 1];
   assert.equal(sLast.you, 0, 'Посторонний клиент во время игры должен быть наблюдателем');
+}
+
+
+// Тест отложенного расширения баз V уровня: защита сохраняется, база появляется в начале след. хода владельца
+{
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-DELAY', getConnections: () => [] });
+  rr.N = 7;
+  rr.slots = [
+    { role: 'bot', color: 1, strat: 'uni', connId: null, ready: true, name: 'Синий' },
+    { role: 'bot', color: 2, strat: 'uni', connId: null, ready: true, name: 'Красный' }
+  ];
+  rr.g = Array.from({ length: 49 }, () => ({ o: 0, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null }));
+  const center = 3 * 7 + 3;
+  rr.g[center] = { o: 1, base: true, def: 4, lvl: 5, tree: false, wall: false, relic: null };
+  for (const nbIdx of rr.nb(center)) rr.g[nbIdx] = { o: 1, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null };
+  const targetNb = rr.nb(center)[0];
+  // Клик по соседней клетке укрепляет её, но НЕ превращает сразу в базу I
+  const r1 = rr.applyAction(targetNb, 1);
+  assert.equal(r1.r, 'fort');
+  assert.equal(rr.g[targetNb].base, false, 'До следующего хода клетка должна ждать (◷)');
+  assert.equal(rr.g[targetNb].def, 1);
+  // В начале следующего хода владельца 1 все ожидающие клетки становятся базами I с сохранением защиты!
+  const promoted = rr.promotePendingBases(1);
+  assert.equal(promoted.length, 4);
+  assert.equal(rr.g[targetNb].base, true);
+  assert.equal(rr.g[targetNb].lvl, 1);
+  assert.equal(rr.g[targetNb].def, 1, 'Защита при отложенном появлении базы I должна сохраняться');
+}
+
+// Тест пакетного setImmediate-пути (delay === 0) на сервере
+{
+  const immQueue = [];
+  const pCtx = vm.createContext({
+    Shared, ROM: Shared.ROM, MAXL: Shared.MAXL, COLN: Shared.COLN,
+    RELIC_KEYS: Shared.RELIC_KEYS, RELICS: Shared.RELICS, S: Shared.S,
+    console, Math, Array, Object, Set, Map, String, Number, Boolean, Uint8Array, Int32Array, RegExp, JSON, Date,
+    setTimeout: () => 0, clearTimeout: () => {},
+    setImmediate: fn => { immQueue.push(fn); return immQueue.length; },
+    clearImmediate: () => {}
+  });
+  vm.runInContext(srvSrc.slice(roomStart, roomEnd) + '\nthis.UpkeepRoom = UpkeepRoom;', pCtx);
+  const rr = new pCtx.UpkeepRoom({ id: 'UPK-IMM', getConnections: () => [] });
+  rr.N = 24;
+  rr.spdIdx = 2; // Мгнов. (chunked setImmediate)
+  rr.slots = [1, 2, 3, 4].map(c => ({ role: 'bot', color: c, strat: 'uni', connId: null, ready: true, name: Shared.COLN[c] }));
+  rr.startMatch();
+  let ticks = 0;
+  while (immQueue.length && ticks < 25) {
+    const fn = immQueue.shift();
+    fn();
+    ticks++;
+  }
+  assert.ok(ticks > 1, 'Пакетный режим должен выполняться через очередь setImmediate');
+  assert.ok(rr.turn >= 1, 'После пакетных тиков состояние партии корректно');
 }
 
 console.log('ALL_TESTS_PASSED', JSON.stringify(wins));
