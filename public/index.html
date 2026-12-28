@@ -414,6 +414,16 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 
 /* Счётчик защиты в правом верхнем углу обычной укреплённой клетки */
 .d{position:absolute;top:2px;right:3px;font-size:var(--dfs,.7rem);font-weight:700;line-height:1;display:none}
+/* Плотные сетки (24×24 и 32×32): разделяем центр, уровень, защиту и угловые реликвии без наложений */
+#grid.grid-dense .c.is-base .m{margin-top:-1px;line-height:.95}
+#grid.grid-dense .lv{margin-top:0;line-height:.9}
+#grid.grid-dense .d{top:1px;right:1px;line-height:.9}
+#grid.grid-dense .rc{line-height:.9;text-shadow:none}
+#grid.grid-dense .rc.tl{top:1px;left:1px}
+#grid.grid-dense .rc.tr{top:1px;right:1px}
+#grid.grid-dense .rc.bl{bottom:1px;left:1px}
+#grid.grid-dense .rc.br{bottom:1px;right:1px}
+
 .c.has-def .d{display:block}
 
 /* Строка статуса под полем */
@@ -1219,17 +1229,18 @@ function buildGrid() {
   };
 
   // Адаптивные размеры шрифтов, отступов и скруглений под плотность поля
-  const axW = N >= 32 ? '14px' : N >= 12 ? '18px' : '22px';
-  const gap = N >= 32 ? '0px' : N >= 14 ? '2px' : N >= 10 ? '3px' : '4px';
-  const fs = N <= 6 ? '1.35rem' : N <= 8 ? '1.15rem' : N <= 10 ? '.95rem' : N <= 12 ? '.8rem' : N <= 14 ? '.68rem' : N <= 16 ? '.58rem' : N <= 32 ? '.32rem' : '.16rem';
-  const lfs = N <= 8 ? '.58rem' : N <= 10 ? '.5rem' : N <= 12 ? '.44rem' : N <= 16 ? '.38rem' : '.2rem';
-  const dfs = N <= 8 ? '.68rem' : N <= 12 ? '.54rem' : N <= 16 ? '.44rem' : '.22rem';
-  const afs = N <= 10 ? '.72rem' : N <= 16 ? '.62rem' : '.38rem';
-  const rad = N <= 10 ? '6px' : N <= 16 ? '4px' : '1px';
+  const axW = N >= 32 ? '18px' : N >= 24 ? '18px' : N >= 12 ? '18px' : '22px';
+  const gap = N >= 32 ? '1.5px' : N >= 14 ? '2px' : N >= 10 ? '3px' : '4px';
+  const fs = N <= 6 ? '1.35rem' : N <= 8 ? '1.15rem' : N <= 10 ? '.95rem' : N <= 12 ? '.8rem' : N <= 14 ? '.68rem' : N <= 16 ? '.58rem' : N <= 24 ? '.42rem' : '.3rem';
+  const lfs = N <= 8 ? '.58rem' : N <= 10 ? '.5rem' : N <= 12 ? '.44rem' : N <= 16 ? '.38rem' : N <= 24 ? '.28rem' : '.2rem';
+  const dfs = N <= 8 ? '.68rem' : N <= 12 ? '.54rem' : N <= 16 ? '.44rem' : N <= 24 ? '.32rem' : '.22rem';
+  const afs = N <= 10 ? '.72rem' : N <= 16 ? '.62rem' : N <= 24 ? '.5rem' : '.42rem';
+  const rad = N <= 10 ? '6px' : N <= 16 ? '4px' : N <= 24 ? '2.5px' : '2px';
 
   // Расширяем контейнер игры с учётом правой панели реликвий
   $('game').style.maxWidth = N >= 14 ? '680px' : '580px';
-  el.style.setProperty('--rfs', N <= 8 ? '.78rem' : N <= 10 ? '.66rem' : N <= 12 ? '.58rem' : '.48rem');
+  el.style.setProperty('--rfs', N <= 8 ? '.78rem' : N <= 10 ? '.66rem' : N <= 12 ? '.58rem' : N <= 16 ? '.48rem' : N <= 24 ? '.28rem' : '.2rem');
+  el.classList.toggle('grid-dense', N >= 24);
 
   // Если включена нотация — строим сетку (N+1)×(N+1) с осями, иначе чистую N×N
   el.style.gridTemplateColumns = showNotation ? `${axW} repeat(${N}, minmax(0, 1fr))` : `repeat(${N}, minmax(0, 1fr))`;
@@ -3504,7 +3515,7 @@ function applyGridZoom() {
 }
 function setGridZoom(next, cx = null, cy = null) {
   const vp = $('grid-viewport');
-  const clamped = Math.max(1, Math.min(3.2, next));
+  const clamped = Math.max(1, Math.min(4.0, next));
   if (vp && cx !== null && cy !== null && clamped !== gridZoom) {
     const ratio = clamped / gridZoom;
     panX = cx - (cx - panX) * ratio;
