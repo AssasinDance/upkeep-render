@@ -125,10 +125,24 @@
   /* Компенсация преимущества первого хода:
      - дуэль (playerCount === 2): +2 второму игроку;
      - 3+ игроков: +1/+2/+3 игрокам 2/3/4 на первом раунде. */
+  /* Компенсация позднего старта на 1-м раунде:
+     - дуэль (playerCount === 2): +2 второму игроку;
+     - 3+ игроков: 1-му = 0, 2-му = 0, 3-му = +1, 4-му и далее = +2. */
   function firstTurnBonus(turn, who, playerCount = 4) {
     if (turn !== 1 || who < 2) return 0;
     if (playerCount === 2) return 2;
-    return Math.min(3, who - 1);
+    return Math.min(2, Math.max(0, who - 2));
+  }
+
+  /* Excel-нотация столбцов для больших сеток: 0->A, 25->Z, 26->AA, 31->AF */
+  function colLabel(c) {
+    let n = c + 1, out = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
   }
 
   /* Количество стен: меньше на малых и средних сетках для простора манёвра и контуров */
@@ -581,7 +595,7 @@
   return {
     ROM, MAXL, MAX_ROUNDS, AI_MAX_STEPS, COLN, RELIC_KEYS, RELICS, S,
     shuffle, getNeighborsTable, neighbors,
-    firstTurnBonus, wallCountFor, encEdgeClasses,
+    firstTurnBonus, colLabel, wallCountFor, encEdgeClasses,
     findEnclosedCells, buildEnclosedCache, getEnclosedComponentAt, isCellInEnclosed, simulateEnclosure,
     countDisconnectedIfRemoved, chokepointValue, lookaheadBonus,
     shouldRefreshPlan, makeAiPlan, chooseBotMove

@@ -37,9 +37,9 @@ assert.equal(Shared.getNeighborsTable(7), nbTbl7, 'Таблица соседей
 // Бонус первого хода
 assert.equal(Shared.firstTurnBonus(1, 1, 2), 0);
 assert.equal(Shared.firstTurnBonus(1, 2, 2), 2, 'В дуэли второй игрок получает +2');
-assert.equal(Shared.firstTurnBonus(1, 2, 4), 1);
-assert.equal(Shared.firstTurnBonus(1, 3, 4), 2);
-assert.equal(Shared.firstTurnBonus(1, 4, 4), 3);
+assert.equal(Shared.firstTurnBonus(1, 2, 4), 0);
+assert.equal(Shared.firstTurnBonus(1, 3, 4), 1);
+assert.equal(Shared.firstTurnBonus(1, 4, 4), 2);
 assert.equal(Shared.firstTurnBonus(2, 2, 2), 0);
 
 // Контуры не захватывают вражеские клетки и корректно кэшируются
@@ -258,5 +258,63 @@ Math.random = _origRandom;
 assert.ok(htmlSrc.includes("el.onclick = e =>"), 'В buildGrid должен быть делегированный обработчик клика el.onclick');
 assert.ok(htmlSrc.includes('<option value="32">32 × 32</option>'), 'Должна быть опция 32×32');
 assert.ok(srvSrc.includes('msg.N <= 32'), 'Сервер должен принимать сетки до 32×32');
+
+
+// Excel-нотация столбцов для 32×32
+assert.equal(Shared.colLabel(0), 'A');
+assert.equal(Shared.colLabel(25), 'Z');
+assert.equal(Shared.colLabel(26), 'AA');
+assert.equal(Shared.colLabel(31), 'AF');
+
+// Проверка генерации 24×24 и 32×32 (по 20 карт каждого размера):
+// 1) все 4 базы проходимы; 2) все проходимые клетки связны; 3) стен <= wc; 4) у каждого игрока есть ход
+for (const sz of [24, 32]) {
+  const maxWc = Shared.wallCountFor(sz);
+  for (let gi = 0; gi < 20; gi++) {
+    const rr = new rCtx.UpkeepRoom({ id: `UPK-BG-${sz}-${gi}`, getConnections: () => [] });
+    rr.N = sz;
+    rr.slots = [1, 2, 3, 4].map(c => ({ role: 'bot', color: c, strat: 'uni', connId: null, ready: true, name: Shared.COLN[c] }));
+    rr.startMatch();
+    let walls = 0, freeCount = 0, firstFree = -1, basesFound = 0;
+    for (let i = 0; i < rr.g.length; i++) {
+      if (rr.g[i].wall) walls++;
+      else { freeCount++; if (firstFree === -1) firstFree = i; }
+      if (rr.g[i].base) {
+        basesFound++;
+        assert.equal(rr.g[i].wall, undefined, `База на ${sz}×${sz} не должна быть стеной`);
+      }
+    }
+    assert.equal(basesFound, 4, `На ${sz}×${sz} должно быть 4 проходимых базы`);
+    assert.ok(walls <= maxWc, `На ${sz}×${sz} стен ${walls} > лимита ${maxWc}`);
+    // Проверяем связность всех проходимых клеток
+    const seen = new Uint8Array(rr.g.length);
+    const q = [firstFree]; seen[firstFree] = 1;
+    for (let h = 0; h < q.length; h++) {
+      for (const y of rr.nb(q[h])) if (!rr.g[y].wall && !seen[y]) { seen[y] = 1; q.push(y); }
+    }
+    assert.equal(q.length, freeCount, `На ${sz}×${sz} есть отрезанные проходимые клетки`);
+    // У каждого игрока есть хотя бы 1 легальное стартовое действие
+    for (let p = 1; p <= 4; p++) {
+      const hasMove = rr.g.some((_, i) => rr.canAct(i, p) && rr.cost(i, p) <= rr.apFor(p));
+      assert.equal(hasMove, true, `На ${sz}×${sz} у игрока ${p} нет стартового хода`);
+    }
+  }
+}
+
+// Проверка дельта-передачи клеток (cellDeltas)
+{
+  const sent = [];
+  const conn = { id: 'dc1', send: d => sent.push(JSON.parse(d)) };
+  const rr = new rCtx.UpkeepRoom({ id: 'UPK-CD', getConnections: () => [conn] });
+  rr.N = 10;
+  rr.onConnect(conn, 'cid_cd');
+  rr.startMatch();
+  const sFull = sent[sent.length - 1];
+  assert.ok(Array.isArray(sFull.cells) && sFull.cells.length === 100, 'Первый снимок должен содержать полный cells');
+  rr.broadcastState();
+  const sDeltaEmpty = sent[sent.length - 1];
+  assert.equal(sDeltaEmpty.cells, undefined, 'Повторный снимок без изменений не должен слать cells');
+  assert.deepEqual(sDeltaEmpty.cellDeltas, [], 'Пустое дельта-обновление');
+}
 
 console.log('ALL_TESTS_PASSED', JSON.stringify(wins));

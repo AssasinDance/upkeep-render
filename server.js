@@ -84,7 +84,7 @@ class UpkeepRoom {
     const N = this.N;
     return Math.abs((a / N | 0) - (b / N | 0)) + Math.abs(a % N - b % N);
   }
-  coord(i) { return String.fromCharCode(65 + (i % this.N)) + ((i / this.N | 0) + 1); }
+  coord(i) { return Shared.colLabel(i % this.N) + ((i / this.N | 0) + 1); }
   cnt(o) { return this.g.filter(t => t.o === o).length; }
   passableCount() { return this.g.filter(t => !t.wall).length; }
   hasRelic(who, key) { return who > 0 && this.g.some(t => t.o === who && t.relic === key); }
@@ -310,13 +310,17 @@ class UpkeepRoom {
 
     const wc = Shared.wallCountFor(N);
     const conn = () => {
-      const free = [...this.g.keys()].filter(j => !this.g[j].wall);
-      const seen = new Set([free[0]]), q = [free[0]];
-      while (q.length) {
-        const x = q.pop();
-        for (const y of this.nb(x)) if (!this.g[y].wall && !seen.has(y)) { seen.add(y); q.push(y); }
+      let first = -1, freeCount = 0;
+      for (let i = 0; i < this.g.length; i++) {
+        if (!this.g[i].wall) { freeCount++; if (first === -1) first = i; }
       }
-      return seen.size === free.length;
+      if (freeCount === 0) return false;
+      const seen = new Uint8Array(this.g.length);
+      const q = [first]; seen[first] = 1;
+      for (let h = 0; h < q.length; h++) {
+        for (const y of this.nb(q[h])) if (!this.g[y].wall && !seen[y]) { seen[y] = 1; q.push(y); }
+      }
+      return q.length === freeCount;
     };
     if (N <= 16) {
       for (let w = 0; w < wc; w++) {
@@ -345,21 +349,16 @@ class UpkeepRoom {
           if (r < 0 || r >= N || c < 0 || c >= N) break;
           const idx = r * N + c;
           if (!this.g[idx].base && !this.g[idx].wall) {
+            // Принимаем новый сегмент стены ТОЛЬКО если вся карта остаётся связной
             this.g[idx].wall = true;
-            placed++;
+            if (conn()) placed++;
+            else this.g[idx].wall = false;
           }
           if (Math.random() < 0.22) dIdx = (dIdx + (Math.random() < 0.5 ? 1 : 3)) & 3;
           r += dirs[dIdx][0];
           c += dirs[dIdx][1];
         }
       }
-      const startFree = this.g.findIndex(t => t.base) >= 0 ? this.g.findIndex(t => t.base) : this.g.findIndex(t => !t.wall);
-      const seen = new Uint8Array(this.g.length);
-      const q = [startFree]; seen[startFree] = 1;
-      for (let h = 0; h < q.length; h++) {
-        for (const y of this.nb(q[h])) if (!this.g[y].wall && !seen[y]) { seen[y] = 1; q.push(y); }
-      }
-      for (let i = 0; i < this.g.length; i++) if (!this.g[i].wall && !seen[i]) this.g[i].wall = true;
     }
 
     const tc = Math.round(Math.sqrt(N * N));
@@ -758,13 +757,24 @@ class UpkeepRoom {
         if (vis !== null && !vis.has(i)) return { fog: true };
         return { o: t.o, base: !!t.base, lvl: t.lvl || 0, def: t.def || 0, wall: !!t.wall, tree: !!t.tree, relic: t.relic || null };
       });
+      const needFullCells = (conn._sentMatchId !== this.matchId) || !Array.isArray(conn._prevCells) || conn._prevCells.length !== cells.length;
+      const cellDeltas = [];
+      if (!needFullCells) {
+        const prev = conn._prevCells;
+        for (let i = 0; i < cells.length; i++) {
+          const a = prev[i], b = cells[i];
+          if (!!a.fog !== !!b.fog || a.o !== b.o || a.base !== b.base || a.lvl !== b.lvl || a.def !== b.def || a.wall !== b.wall || a.tree !== b.tree || a.relic !== b.relic) {
+            cellDeltas.push([i, b]);
+          }
+        }
+      }
       this.sendTo(conn, {
         type: 'state',
         you,
         N: this.N,
         slots: this.slots.map(s => ({ role: s.role, color: s.color, name: s.name })),
         strats: this.strats,
-        cells,
+        ...(needFullCells ? { cells } : { cellDeltas }),
         scores,
         turn: this.turn,
         activeOwner: this.activeOwner,
@@ -792,6 +802,7 @@ class UpkeepRoom {
       });
       conn._sentMatchId = this.matchId;
       conn._sentScores = this.scoreHistory.length;
+      conn._prevCells = cells;
     }
   }
 
@@ -803,6 +814,7 @@ class UpkeepRoom {
       if (reconIdx !== -1) {
         this.slots[reconIdx].connId = conn.id;
         if (reconIdx === 0 || !this.hostConnId) this.hostConnId = conn.id;
+        conn._sentMatchId = -1; conn._prevCells = null;
         if (this.started) this.broadcastState();
         else this.broadcastLobby();
         return;
