@@ -153,7 +153,8 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 /* Закреплённая нотация координат: при приближении и сдвиге поля буквы и цифры остаются у краёв */
 .ax-col{position:relative;z-index:11;background:var(--bg);padding-bottom:4px;transform:translateY(var(--pan-uy))}
 .ax-row{position:relative;z-index:11;background:var(--bg);padding-right:4px;transform:translateX(var(--pan-ux))}
-.ax-corner{position:relative;z-index:12;background:var(--bg);transform:translate(var(--pan-ux),var(--pan-uy))}
+/* Угловая ячейка перекрывает съезжающие при панорамировании буквы и цифры (например, D и 1) */
+.ax-corner{position:relative;z-index:15;background:var(--bg);box-shadow:0 0 0 4px var(--bg);transform:translate(var(--pan-ux),var(--pan-uy))}
 #zoom-bar{
   display:flex;align-items:center;justify-content:flex-end;gap:6px;
   max-width:460px;margin:6px auto 0;
