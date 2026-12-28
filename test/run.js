@@ -214,19 +214,36 @@ Math.random = _origRandom;
   vm.runInContext(`
     tutActive = true; tutStepIdx = 0; tutHistory = []; enableRelics = true;
     TUT_STEPS[0].setup();
-    playScriptedBot = function(moves, done) {
-      let botAp = apFor(2);
-      for (const mv of moves) {
-        if (!canAct(mv, 2) || cost(mv, 2) > botAp) throw new Error('Illegal bot move ' + mv);
-        botAp -= cost(mv, 2);
-        const { r } = apply(mv, 2);
-        if (r === 'strip') pruneDisconnected();
-      }
-      done();
-    };
+    // Используем НАСТОЯЩИЙ playScriptedBot() без подмены (теперь в нём реальные canAct и botAp!)
     for (let i = 0; i < TUT_STEPS.length; i++) {
       const s = TUT_STEPS[i];
       if (s.clickAp) { tutStepIdx++; continue; }
+      if (i === 9) {
+        // Шаг 10: проверяем отображение часов ◷ на ожидающих клетках (например, C4)
+        renderTutorial();
+        if (cells[tAt(3, 2)].m.textContent !== '◷') throw new Error('Ожидающая клетка C4 должна показывать ◷');
+        if (!cells[tAt(3, 2)].b.className.includes('pending-base')) throw new Error('Нет класса pending-base на C4');
+        // Проверка отказа при нехватке AP
+        const prevAp = ap;
+        ap = 0;
+        const denied = handleTutorialClick(s.target());
+        if (denied !== null || ap !== 0) throw new Error('Действие без AP должно отклоняться');
+        ap = prevAp;
+        // Проверка сохранения actionMult при откате Назад
+        actionMult = 5;
+        handleTutorialClick(s.target());
+        prevTutorialStep();
+        if (actionMult !== 5) throw new Error('Назад должен сохранять выбранный actionMult');
+        actionMult = 1;
+      }
+      if (i === 22) {
+        // Шаг 23 (лесопилка D1 → База I): проверяем настоящую работу множителя ×10 за ОДИН клик!
+        actionMult = 10;
+        handleTutorialClick(s.target());
+        if (!g[tAt(0, 3)].base) throw new Error('×10 должен превратить D1 в базу I за один клик');
+        actionMult = 1;
+        continue;
+      }
       while (tutStepIdx === i) handleTutorialClick(s.target());
     }
     if (handleTutorialClick(tAt(0,6)) !== 'enclose') throw new Error('Bonus contour failed');

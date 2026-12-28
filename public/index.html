@@ -2777,7 +2777,7 @@ $('m-new').onclick = () => {
    ----------------------------------------------------------------------------
    - Вся карта задаётся ОДИН РАЗ в setup() без единой «висящей» клетки.
    - Никакого преждевременного контура в углу на старте.
-   - Клики игрока проверяются через canAct() и cost <= ap; ходы бота заданы сценарием и применяются напрямую.
+   - Клики игрока И сценарные ходы бота проверяются через canAct() и бюджет ресурсов.
    - В финале игрок захватывает «Таран» И реально применяет его (5 защиты → 0 за 1 ресурс).
    ============================================================================ */
 let tutActive = false;
@@ -2791,12 +2791,17 @@ function stopTutBot() {
   if (tutBotTimer) { clearTimeout(tutBotTimer); tutBotTimer = null; }
   tutBusy = false;
 }
+function syncToolButtons() {
+  document.querySelectorAll('#mult-bar .tbtn').forEach(b => b.classList.toggle('active', +b.dataset.mult === actionMult));
+  document.querySelectorAll('#mode-bar .mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === clickMode));
+}
 function cloneState() {
   return {
     g: g.map(t => ({ ...t })),
     ap, turn, activeOwner, tutStepIdx,
     activeRelicKeys: [...activeRelicKeys],
-    totalRelics
+    totalRelics,
+    actionMult, clickMode, rectStart, rectHover
   };
 }
 function restoreState(snap) {
@@ -2808,11 +2813,17 @@ function restoreState(snap) {
   tutStepIdx = snap.tutStepIdx;
   activeRelicKeys = [...snap.activeRelicKeys];
   totalRelics = snap.totalRelics;
+  if (typeof snap.actionMult === 'number') actionMult = snap.actionMult;
+  if (typeof snap.clickMode === 'string') clickMode = snap.clickMode;
+  rectStart = typeof snap.rectStart === 'number' ? snap.rectStart : -1;
+  rectHover = typeof snap.rectHover === 'number' ? snap.rectHover : -1;
+  syncToolButtons();
 }
 
 function playScriptedBot(moves, done) {
   tutBusy = true;
-  renderTutorial(); // Сразу отображаем финальное состояние хода игрока (например, def=2 на D4!)
+  let botAp = apFor(2);
+  renderTutorial(); // Сразу отображаем финальное состояние хода игрока перед ответом бота
   let k = 0;
   const step = () => {
     if (!tutActive) { stopTutBot(); return; }
@@ -2823,6 +2834,18 @@ function playScriptedBot(moves, done) {
       return;
     }
     const cellIdx = moves[k++];
+    if (!canAct(cellIdx, 2)) {
+      tutBotTimer = setTimeout(step, 40);
+      return;
+    }
+    const mvCost = cost(cellIdx, 2);
+    if (mvCost > botAp) {
+      tutBusy = false;
+      tutBotTimer = null;
+      done();
+      return;
+    }
+    botAp -= mvCost;
     const prevLvl = g[cellIdx].lvl;
     const { r } = apply(cellIdx, 2);
     if (r === 'strip') pruneDisconnected();
@@ -2835,7 +2858,7 @@ function playScriptedBot(moves, done) {
     renderTutorial();
     tutBotTimer = setTimeout(step, 260);
   };
-  tutBotTimer = setTimeout(step, 450); // Чуть дольше пауза, чтобы игрок увидел def=2 на D4 перед атакой бота
+  tutBotTimer = setTimeout(step, 450);
 }
 
 const TUT_STEPS = [
@@ -2941,7 +2964,7 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 11 · Синергия баз и лесопилок',
-    text: 'Каждая база получает +1 ресурс каждый ход за КАЖДУЮ соседнюю базу или лесопилку ♣. Захватите лесопилку C3 сверху за 1 ресурс, чтобы доход соседней базы C4 вырос.',
+    text: 'Каждая база получает +1 ресурс каждый ход за КАЖДУЮ соседнюю базу или лесопилку ♣. Захватите лесопилку C3 — когда ожидающая клетка C4 станет базой в начале вашего следующего хода, C3 будет увеличивать её доход.',
     target: () => tAt(2, 2) // C3
   },
   {
@@ -2950,11 +2973,11 @@ const TUT_STEPS = [
     target: () => tAt(3, 3), // D4 (def: 0 -> 2, ap -> 0 -> ход бота!)
     repeatUntil: () => ap === 0,
     // Бот честно: снимает 2 защиты с D4, снимает цвет с D4, ЗАХВАТЫВАЕТ D4,
-    // затем снимает 1 защиту с C4 и снимает цвет с базы C4 (остаётся I уровень)
+    // затем снимает 2 пункта защиты с ожидающей клетки C4 (цвет не снимается; в начале хода игрока C4 станет базой I)
     botMoves: () => [tAt(3, 3), tAt(3, 3), tAt(3, 3), tAt(3, 3), tAt(3, 2), tAt(3, 2)]
   },
   {
-    title: 'Шаг 13 · Снятие цвета с базы',
+    title: 'Шаг 13 · Освобождение вражеской клетки',
     text: 'Бот захватил лесопилку D4 и снял защиту с ожидающей клетки C4. В начале вашего хода C4 автоматически стала базой I уровня (а если враг снимает цвет с базы II–V, её уровень снижается на 1). Нажмите на D5 за 1 ресурс.',
     target: () => tAt(4, 3) // D5 (adjacent to player's C5)
   },
@@ -3007,7 +3030,7 @@ const TUT_STEPS = [
   },
   {
     title: 'Шаг 22 · Лесопилка → База I (10 защиты)',
-    text: 'Если накопить 10 защиты на лесопилке ♣, она превратится в новую базу I уровня с сохранением всей защиты! У вас сейчас 10 ресурсов — выберите ×10 снизу и нажмите на лесопилку D1 (или кликните 10 раз).',
+    text: 'Если накопить 10 защиты на лесопилке ♣, она превратится в базу I уровня (защита сохранится). У вас достаточно ресурсов для десяти укреплений — выберите ×10 и нажмите на лесопилку D1.',
     target: () => tAt(0, 3), // D1 (tree, def 0 -> 10 -> Base I, ap: 10 -> 0 -> ход бота)
     repeatUntil: () => g[tAt(0, 3)].base,
     botMoves: () => [tAt(4, 4)] // Бот укрепляет E5
@@ -3045,15 +3068,17 @@ function renderTutorial() {
     const isTarget = !tutBusy && i === targetIdx;
     // На финальном шаге даём игроку дополнительно забрать появившийся контур (на ход обучения не влияет)
     const isFreeContour = !tutBusy && isFinalStep && encSet.has(i);
+    const pendingBase = t.o > 0 && isPendingBase(i, t.o);
     const cls = 'c o' + t.o
       + (t.wall ? ' wall' : '')
       + (t.relic ? ' is-relic' : '')
       + (t.base ? ' is-base' : '')
+      + (pendingBase ? ' pending-base' : '')
       + (t.def > 0 ? ' has-def' : '')
       + encEdgeClasses(i, encSet)
       + (isTarget ? ' tut-target act' : '');
     c.b.className = cls;
-    c.m.textContent = t.base ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
+    c.m.textContent = t.base ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
     c.lv.textContent = t.base ? ROM[t.lvl] : '';
     c.d.textContent = t.def > 0 ? String(t.def) : '';
     let cornerSyms = ['', '', '', ''];
@@ -3141,12 +3166,15 @@ function prevTutorialStep() {
 }
 
 function handleTutorialClick(i) {
-  if (tutBusy) return;
+  if (tutBusy) return null;
   const step = TUT_STEPS[tutStepIdx];
-  // На финальном шаге и после него разрешаем бесплатно забрать появившийся контур
+  // На финальном шаге и после него разрешаем бесплатно забрать появившийся контур (с проверкой canAct и AP)
   if ((!step || tutStepIdx === TUT_STEPS.length - 1) && (!step || i !== step.target())) {
     const encSet = new Set(findEnclosedCells(1, -1));
-    if (encSet.has(i)) {
+    if (encSet.has(i) && canAct(i, 1)) {
+      const moveCost = cost(i, 1);
+      if (moveCost > ap) { $('msg').textContent = 'Недостаточно ресурсов.'; return null; }
+      ap -= moveCost;
       const r = apply(i, 1).r;
       if (r === 'enclose') {
         pruneDisconnected();
@@ -3159,25 +3187,38 @@ function handleTutorialClick(i) {
       return r;
     }
   }
-  if (!step || step.clickAp || i !== step.target()) return;
+  if (!step || step.clickAp || i !== step.target()) return null;
+  if (!canAct(i, 1)) { $('msg').textContent = 'Это действие сейчас недоступно.'; return null; }
+  const firstCost = cost(i, 1);
+  if (firstCost > ap) { $('msg').textContent = 'Недостаточно ресурсов.'; return null; }
+
   tutHistory.push(cloneState());
-  const moveCost = cost(i, 1);
-  if (ap >= moveCost) ap -= moveCost;
-  const r = apply(i, 1).r;
-  if (r === 'strip' || r === 'enclose') pruneDisconnected();
-  playSfx(r === 'enclose' || r === 'tree2base' ? 'alchemy' : (r === 'take' && g[i].relic ? 'relic' : r));
-  if (r === 'enclose') { spawnPop(i, 'Бесплатно!', '#7cffc8'); shakeGrid(); }
-  else if (r === 'up') spawnPop(i, ROM[g[i].lvl], '#fff');
-  else if (r === 'split' || r === 'tree2base') spawnPop(i, 'База I!', '#ffe07d');
-  else if (r === 'def' && hasRelic(1, 'ram')) { spawnPop(i, 'Таран!', '#ffe07d'); shakeGrid(); }
-  else if (r === 'take' && g[i].relic) spawnPop(i, 'Таран!', '#ffe07d');
+  const maxClicks = step.repeatUntil ? Math.max(1, actionMult || 1) : 1;
+  let lastR = null;
+  for (let rep = 0; rep < maxClicks; rep++) {
+    if (!canAct(i, 1)) break;
+    const mc = cost(i, 1);
+    if (mc > ap) break;
+    ap -= mc;
+    const r = apply(i, 1).r;
+    lastR = r;
+    if (r === 'strip' || r === 'enclose') pruneDisconnected();
+    playSfx(r === 'enclose' || r === 'tree2base' ? 'alchemy' : (r === 'take' && g[i].relic ? 'relic' : r));
+    if (r === 'enclose') { spawnPop(i, 'Бесплатно!', '#7cffc8'); shakeGrid(); }
+    else if (r === 'up') spawnPop(i, ROM[g[i].lvl], '#fff');
+    else if (r === 'split' || r === 'tree2base') spawnPop(i, 'База I!', '#ffe07d');
+    else if (r === 'def' && hasRelic(1, 'ram')) { spawnPop(i, 'Таран!', '#ffe07d'); shakeGrid(); }
+    else if (r === 'take' && g[i].relic) spawnPop(i, 'Таран!', '#ffe07d');
+    if (step.repeatUntil && step.repeatUntil()) break;
+    if (!step.repeatUntil) break;
+  }
 
   if (step.repeatUntil && !step.repeatUntil()) {
     renderTutorial();
-    return r;
+    return lastR;
   }
   advanceTutorialStep(step);
-  return r;
+  return lastR;
 }
 
 function renderTutorialBoardOnly() {
@@ -3185,8 +3226,9 @@ function renderTutorialBoardOnly() {
   for (let i = 0; i < g.length; i++) {
     const t = g[i], c = cells[i];
     const canEnc = encSet.has(i);
-    c.b.className = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '') + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (canEnc ? encEdgeClasses(i, encSet) + ' act' : '');
-    c.m.textContent = t.base ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : ''));
+    const pendingBase = t.o > 0 && isPendingBase(i, t.o);
+    c.b.className = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '') + (t.base ? ' is-base' : '') + (pendingBase ? ' pending-base' : '') + (t.def > 0 ? ' has-def' : '') + (canEnc ? encEdgeClasses(i, encSet) + ' act' : '');
+    c.m.textContent = t.base ? (t.o === 1 ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
     c.lv.textContent = t.base ? ROM[t.lvl] : '';
     c.d.textContent = t.def > 0 ? String(t.def) : '';
     let cornerSyms = ['', '', '', ''];
