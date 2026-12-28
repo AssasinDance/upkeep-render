@@ -2819,7 +2819,13 @@ function stopTutBot() {
 }
 function syncToolButtons() {
   document.querySelectorAll('#mult-bar .tbtn').forEach(b => b.classList.toggle('active', +b.dataset.mult === actionMult));
-  document.querySelectorAll('#mode-bar .mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === clickMode));
+  document.querySelectorAll('#mode-bar .mode-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === clickMode);
+    if (b.dataset.mode === 'rect') {
+      b.disabled = tutActive;
+      b.title = tutActive ? 'Режим выделения области недоступен в обучении' : 'Выбор области: первый угол → второй угол';
+    }
+  });
 }
 function cloneState() {
   return {
@@ -3185,6 +3191,7 @@ function exitTutorial() {
   $('ap-wrap').classList.remove('tut-res-glow');
   $('tut-box').style.display = 'none';
   $('tut-exit').style.display = 'none';
+  syncToolButtons();
   $('new').style.display = '';
   $('tomenu').style.display = '';
   $('spd').style.display = '';
@@ -3342,6 +3349,7 @@ function renderRectPreview() {
 
 document.querySelectorAll('#mode-bar .mode-btn').forEach(btn => {
   btn.onclick = () => {
+    if (tutActive && btn.dataset.mode === 'rect') return;
     clickMode = btn.dataset.mode === 'rect' ? 'rect' : 'classic';
     clearRectSelect();
     document.querySelectorAll('#mode-bar .mode-btn').forEach(b => b.classList.toggle('active', b === btn));

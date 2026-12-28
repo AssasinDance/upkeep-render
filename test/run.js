@@ -255,8 +255,14 @@ Math.random = _origRandom;
       while (tutStepIdx === i) handleTutorialClick(s.target());
     }
     if (handleTutorialClick(tAt(0,6)) !== 'enclose') throw new Error('Bonus contour failed');
-    document.querySelectorAll('#mode-bar .mode-btn')[1].onclick();
-    if (clickMode !== 'rect') throw new Error('Клик по кнопке режима rect должен переключать clickMode');
+    const rectBtn = document.querySelectorAll('#mode-bar .mode-btn')[1];
+    if (!rectBtn.disabled) throw new Error('В обучении кнопка rect должна быть отключена');
+    rectBtn.onclick();
+    if (clickMode !== 'classic') throw new Error('В обучении clickMode должен оставаться classic');
+    exitTutorial();
+    if (rectBtn.disabled) throw new Error('После выхода из обучения кнопка rect должна включаться');
+    rectBtn.onclick();
+    if (clickMode !== 'rect') throw new Error('После выхода из обучения клик по rect должен переключать clickMode');
   `, cCtx);
 }
 
