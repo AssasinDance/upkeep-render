@@ -243,6 +243,15 @@ Math.random = _origRandom;
         if (rel[2][1] !== 17) throw new Error('Назад должен восстанавливать матрицу отношений rel');
         actionMult = 1;
       }
+      if (i === 11) {
+        // Шаг 12: проверяем настоящую кнопку ×5 (укрепляет D4 ровно на оставшиеся 2 AP)
+        document.querySelectorAll('#mult-bar .tbtn')[1].onclick();
+        if (actionMult !== 5) throw new Error('Клик по data-mult=5 должен ставить actionMult=5');
+        handleTutorialClick(s.target());
+        document.querySelectorAll('#mult-bar .tbtn')[0].onclick();
+        if (tutStepIdx !== 12) throw new Error('×5 на шаге 12 должен завершить ход и перейти к шагу 13');
+        continue;
+      }
       if (i === 22) {
         // Шаг 23 (лесопилка D1 → База I): проверяем настоящую работу множителя ×10 за ОДИН клик!
         document.querySelectorAll('#mult-bar .tbtn')[2].onclick();

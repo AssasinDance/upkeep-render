@@ -202,8 +202,16 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   position:relative;display:grid;gap:var(--gap,4px);width:100%;max-width:100%;min-width:0;align-items:stretch;
   box-sizing:border-box;padding:0 4px 4px 0;background:var(--bg);
 }
-/* Рамка реального края поля (4 полоски в стиле препятствий) строго вокруг игровых клеток, ВНУТРИ нотации */
-.map-edge{position:absolute;pointer-events:none;z-index:10;background:repeating-linear-gradient(45deg,rgba(128,128,120,.5) 0 2px,transparent 2px 7px),var(--bg)}
+/* Единая скруглённая бесшовная рамка края карты строго вокруг игровых клеток (внутри нотации).
+   Один элемент вместо 4 полосок гарантирует непрерывную диагональную штриховку на углах и стыках. */
+.map-edge{
+  position:absolute;pointer-events:none;z-index:0;box-sizing:border-box;
+  border-radius:calc(var(--rad,6px) + 4px);
+  background:repeating-linear-gradient(45deg,rgba(128,128,120,.5) 0 2px,transparent 2px 7px),var(--bg);
+}
+.map-edge-inner{
+  position:absolute;inset:4px;border-radius:var(--rad,6px);background:var(--bg);
+}
 /* Вертикальная колонка с 5 иконками реликвий справа от сетки */
 #relic-bar{display:flex;flex-direction:column;gap:7px;flex:none;padding-top:2px}
 .rb-i{
@@ -283,7 +291,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 
 /* Кнопка-клетка игрового поля */
 .c{
-  position:relative;aspect-ratio:1;min-width:0;min-height:0;overflow:hidden;border-radius:var(--rad,6px);
+  position:relative;z-index:1;aspect-ratio:1;min-width:0;min-height:0;overflow:hidden;border-radius:var(--rad,6px);
   background:var(--cell);border:0;font-size:var(--fs,1.2rem);
   cursor:default;color:#fff;padding:0;
   display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;
@@ -307,7 +315,7 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 .c.o8{background:var(--p8);color:#fff}
 
 /* Непроходимое препятствие (стена): диагональная штриховка */
-.c.wall{background:repeating-linear-gradient(45deg,rgba(128,128,120,.45) 0 2px,transparent 2px 7px),var(--bg);opacity:1;cursor:default}
+.c.wall{background-image:repeating-linear-gradient(45deg,rgba(128,128,120,.5) 0 2px,transparent 2px 7px);background-color:var(--bg);background-attachment:local;opacity:1;cursor:default}
 /* Туман войны: клетка вне области видимости игрока */
 .c.fog{background:rgba(28,28,26,.22);color:transparent;cursor:default;box-shadow:none}
 @media (max-width:420px){#tut-box{height:176px}}
@@ -1258,17 +1266,27 @@ function updateMapEdge() {
   const x1 = last.offsetLeft + last.offsetWidth, y1 = last.offsetTop + last.offsetHeight;
   if (x1 <= x0 || y1 <= y0) return;
   const bw = 4;
-  const mk = (l, t, w, ht) => {
-    const d = document.createElement('div');
-    d.className = 'map-edge';
-    d.style.left = l + 'px'; d.style.top = t + 'px';
-    d.style.width = w + 'px'; d.style.height = ht + 'px';
-    el.appendChild(d);
-  };
-  mk(x0 - bw, y0 - bw, (x1 - x0) + bw * 2, bw); // верх
-  mk(x0 - bw, y1,      (x1 - x0) + bw * 2, bw); // низ
-  mk(x0 - bw, y0,      bw, y1 - y0);            // лево
-  mk(x1,      y0,      bw, y1 - y0);            // право
+  const frame = document.createElement('div');
+  frame.className = 'map-edge';
+  frame.style.left = (x0 - bw) + 'px';
+  frame.style.top = (y0 - bw) + 'px';
+  frame.style.width = ((x1 - x0) + bw * 2) + 'px';
+  frame.style.height = ((y1 - y0) + bw * 2) + 'px';
+  const inner = document.createElement('div');
+  inner.className = 'map-edge-inner';
+  frame.appendChild(inner);
+  el.insertBefore(frame, el.firstChild);
+  // Синхронизируем фазу штриховки стен с единой рамкой карты для бесшовного стыка
+  for (let i = 0; i < cells.length; i++) {
+    const cb = cells[i].b;
+    if (g[i] && g[i].wall) {
+      const dx = (x0 - bw) - cb.offsetLeft;
+      const dy = (y0 - bw) - cb.offsetTop;
+      cb.style.backgroundPosition = `${dx}px ${dy}px`;
+    } else if (cb.style.backgroundPosition) {
+      cb.style.backgroundPosition = '';
+    }
+  }
 }
 
 /* Запускает короткую анимацию пульсации и рамки на клетке последнего хода. */
@@ -2869,14 +2887,16 @@ function playScriptedBot(moves, done) {
     }
     const cellIdx = moves[k++];
     if (!canAct(cellIdx, 2)) {
-      tutBotTimer = setTimeout(step, 40);
+      console.error('Недопустимый сценарный ход бота:', cellIdx);
+      stopTutBot();
+      $('msg').textContent = 'Ошибка сценария обучения: недопустимый ход бота.';
       return;
     }
     const mvCost = cost(cellIdx, 2);
     if (mvCost > botAp) {
-      tutBusy = false;
-      tutBotTimer = null;
-      done();
+      console.error('Недостаточно AP у сценарного бота:', { cellIdx, mvCost, botAp });
+      stopTutBot();
+      $('msg').textContent = 'Ошибка сценария обучения: у бота не хватило ресурсов.';
       return;
     }
     botAp -= mvCost;
