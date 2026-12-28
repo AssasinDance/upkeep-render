@@ -151,8 +151,8 @@ h1{font-size:1.3rem;margin:4px 0 12px}
   --pan-ux:0px;--pan-uy:0px;
 }
 /* Закреплённая нотация координат: при приближении и сдвиге поля буквы и цифры остаются у краёв */
-.ax-col{position:relative;z-index:11;background:var(--bg);transform:translateY(var(--pan-uy))}
-.ax-row{position:relative;z-index:11;background:var(--bg);transform:translateX(var(--pan-ux))}
+.ax-col{position:relative;z-index:11;background:var(--bg);padding-bottom:4px;transform:translateY(var(--pan-uy))}
+.ax-row{position:relative;z-index:11;background:var(--bg);padding-right:4px;transform:translateX(var(--pan-ux))}
 .ax-corner{position:relative;z-index:12;background:var(--bg);transform:translate(var(--pan-ux),var(--pan-uy))}
 #zoom-bar{
   display:flex;align-items:center;justify-content:flex-end;gap:6px;
@@ -199,11 +199,11 @@ h1{font-size:1.3rem;margin:4px 0 12px}
 }
 
 #grid{
-  display:grid;gap:var(--gap,4px);width:100%;max-width:100%;min-width:0;align-items:stretch;
-  box-sizing:border-box;border:4px solid transparent;border-radius:8px;
-  background:linear-gradient(var(--bg),var(--bg)) padding-box,
-             repeating-linear-gradient(45deg,rgba(128,128,120,.42) 0 2px,transparent 2px 7px) border-box;
+  position:relative;display:grid;gap:var(--gap,4px);width:100%;max-width:100%;min-width:0;align-items:stretch;
+  box-sizing:border-box;padding:0 4px 4px 0;background:var(--bg);
 }
+/* Рамка реального края поля (4 полоски в стиле препятствий) строго вокруг игровых клеток, ВНУТРИ нотации */
+.map-edge{position:absolute;pointer-events:none;z-index:10;background:repeating-linear-gradient(45deg,rgba(128,128,120,.5) 0 2px,transparent 2px 7px),var(--bg)}
 /* Вертикальная колонка с 5 иконками реликвий справа от сетки */
 #relic-bar{display:flex;flex-direction:column;gap:7px;flex:none;padding-top:2px}
 .rb-i{
@@ -1191,6 +1191,7 @@ function buildGrid() {
 
   // Если включена нотация — строим сетку (N+1)×(N+1) с осями, иначе чистую N×N
   el.style.gridTemplateColumns = showNotation ? `${axW} repeat(${N}, minmax(0, 1fr))` : `repeat(${N}, minmax(0, 1fr))`;
+  el.style.padding = showNotation ? '0 4px 4px 0' : '4px';
   el.style.setProperty('--gap', gap);
   el.style.setProperty('--fs', fs);
   el.style.setProperty('--lfs', lfs);
@@ -1243,6 +1244,31 @@ function buildGrid() {
     }
   }
   el.appendChild(frag);
+  // Позиционируем рамку края карты строго вокруг игровых клеток (после осей нотации)
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => updateMapEdge());
+}
+
+function updateMapEdge() {
+  const el = $('grid');
+  if (!el || !cells.length) return;
+  el.querySelectorAll('.map-edge').forEach(n => n.remove());
+  const first = cells[0].b;
+  const last = cells[cells.length - 1].b;
+  const x0 = first.offsetLeft, y0 = first.offsetTop;
+  const x1 = last.offsetLeft + last.offsetWidth, y1 = last.offsetTop + last.offsetHeight;
+  if (x1 <= x0 || y1 <= y0) return;
+  const bw = 4;
+  const mk = (l, t, w, ht) => {
+    const d = document.createElement('div');
+    d.className = 'map-edge';
+    d.style.left = l + 'px'; d.style.top = t + 'px';
+    d.style.width = w + 'px'; d.style.height = ht + 'px';
+    el.appendChild(d);
+  };
+  mk(x0 - bw, y0 - bw, (x1 - x0) + bw * 2, bw); // верх
+  mk(x0 - bw, y1,      (x1 - x0) + bw * 2, bw); // низ
+  mk(x0 - bw, y0,      bw, y1 - y0);            // лево
+  mk(x1,      y0,      bw, y1 - y0);            // право
 }
 
 /* Запускает короткую анимацию пульсации и рамки на клетке последнего хода. */
