@@ -63,6 +63,8 @@
   --hint:#a9c8f3;
   --panel:rgba(128,128,120,.09);
   --border:rgba(128,128,120,.28);
+  --btn-bg:rgba(255,255,255,.88);
+  --btn-bg-hov:rgba(255,255,255,.98);
   box-sizing:border-box;
   padding-top:env(safe-area-inset-top,0px);
   padding-bottom:env(safe-area-inset-bottom,0px);
@@ -76,6 +78,8 @@
     --c5:#a173e6;--c6:#36bfbf;--c7:#b07a45;--c8:#e272a8;
     --hint:#2b4a73;
     --panel:rgba(255,255,255,.06);--border:rgba(255,255,255,.16);
+  --btn-bg:rgba(34,34,32,.88);--btn-bg-hov:rgba(48,48,45,.96);
+    --btn-bg:rgba(34,34,32,.88);--btn-bg-hov:rgba(48,48,45,.96);
   }
 }
 /* Ручное принудительное включение тёмной темы через атрибут data-theme */
@@ -170,7 +174,7 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
 #board-row{display:flex;align-items:flex-start;justify-content:center;gap:10px;width:100%}
 #grid-viewport{
   position:relative;flex:1;min-width:0;overflow:hidden;border-radius:8px;
-  touch-action:none;
+  background:var(--bg);touch-action:none;
 }
 #grid-viewport.can-pan{cursor:grab}
 #grid-viewport.is-panning{cursor:grabbing}
@@ -210,7 +214,7 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
 }
 .m-1{background:#2d7dd2}.m-5{background:#2f9a58}.m-10{background:#d48806}.m-30{background:#cf3a3a}
 .mode-row{grid-template-columns:1fr 1fr!important}
-.mode-btn{display:flex;align-items:center;justify-content:center;gap:6px;padding:7px 8px;background:var(--panel);color:var(--fg);border-color:var(--border)}
+.mode-btn{display:flex;align-items:center;justify-content:center;gap:6px;padding:7px 8px;background:var(--btn-bg);color:var(--fg);border-color:var(--border)}
 .mode-btn.active{border-color:#36d99a;box-shadow:0 0 0 2px rgba(54,217,154,.35);background:rgba(54,217,154,.12)}
 .mode-btn svg{width:20px;height:20px;display:block}
 .c.rect-a{box-shadow:inset 0 0 0 3px #ffe07d,0 0 8px rgba(255,224,125,.65)!important;z-index:6}
@@ -277,7 +281,7 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
   width:38px;height:38px;border-radius:9px;
   display:flex;align-items:center;justify-content:center;
   font-size:1.15rem;line-height:1;
-  background:var(--panel);border:1.5px solid var(--border);
+  background:var(--btn-bg);border:1.5px solid var(--border);
   color:var(--fg);opacity:.3;filter:grayscale(1);
   cursor:default;user-select:none;
   transition:opacity .2s ease,filter .2s ease,border-color .2s ease,box-shadow .2s ease,transform .15s ease;
@@ -460,6 +464,7 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
 #grid.grid-dense .rc.br{bottom:1px;right:1px}
 
 .c.has-def .d{display:block}
+.c.has-wall-icon .d{top:calc(var(--rfs,.76rem) + 2px);right:2px}
 
 /* Строка статуса под полем */
 #msg{min-height:1.4em;margin:12px 0 8px;font-size:.95rem}
@@ -476,10 +481,11 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
 }
 button.b{
   padding:10px 12px;border-radius:8px;border:1px solid var(--fg);
-  background:transparent;color:var(--fg);font-size:.9rem;
+  background:var(--btn-bg);color:var(--fg);font-size:.9rem;
   cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  backdrop-filter:blur(4px);
 }
-button.b:hover:not(:disabled){background:var(--panel)}
+button.b:hover:not(:disabled){background:var(--btn-bg-hov)}
 button.b:disabled{opacity:.45;cursor:default}
 button.big{padding:14px 40px;font-size:1.15rem;font-weight:700;background:var(--c1);border-color:var(--c1);color:#fff}
 button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
@@ -620,7 +626,7 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
   </div>
   <a class="tg-link" href="https://t.me/mansuswall" target="_blank" rel="noopener noreferrer" title="Telegram-канал @mansuswall" aria-label="Telegram-канал">
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M21.944 4.306a1.1 1.1 0 0 0-1.15-.166L2.94 11.124c-.79.31-.77 1.434.03 1.716l4.66 1.64 1.76 5.56c.24.76 1.19.99 1.74.43l2.58-2.61 4.65 3.43c.65.48 1.58.13 1.75-.66l2.8-13.2a1.1 1.1 0 0 0-.966-1.124ZM9.74 14.37l8.22-5.16c.17-.11.35.12.2.26l-6.77 6.13-.28 3.1-1.37-4.33Z"/>
+      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 0 0-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"/>
     </svg>
   </a>
 </main>
@@ -770,6 +776,7 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
         <button class="b" id="new">Новая игра</button>
         <button class="b" id="tomenu">В меню</button>
         <button class="b" id="tolobby" style="display:none">В лобби</button>
+        <button class="b" id="surrender" style="display:none">Сдаться</button>
         <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
       </div>
         <div id="msg" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -967,7 +974,7 @@ function findMaxBaseNeighbor(i, who) {
 /* Определяет, ожидает ли клетка превращения в базу I в начале следующего хода (лесопилки ♣ исключены). */
 function isPendingBase(i, who) {
   const t = g[i];
-  return !t.wall && !t.tree && t.o === who && !t.base && findMaxBaseNeighbor(i, who) !== -1;
+  return !t.wall && !t.tree && !t.relic && t.o === who && !t.base && findMaxBaseNeighbor(i, who) !== -1;
 }
 
 /* Стоимость действия на клетке i для игрока who с учётом реликвий:
@@ -1548,7 +1555,7 @@ function buildGrid() {
   }
   el.appendChild(frag);
   // Позиционируем рамку края карты строго вокруг игровых клеток (после осей нотации)
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => updateMapEdge());
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { updateMapEdge(); setTimeout(updateMapEdge, 60); });
 }
 
 function updateMapEdge() {
@@ -1646,6 +1653,7 @@ function render() {
       + (isPend ? ' pending-base' : '')
       + (t.base ? ' is-base' : '')
       + (t.def > 0 ? ' has-def' : '')
+      + (t.tree && t.o > 0 && hasRelic(t.o, 'wall') ? ' has-wall-icon' : '')
       + (i === lastIdx ? ' last' : '');
 
     if (c.b.className !== cls) c.b.className = cls;
@@ -1919,6 +1927,10 @@ function start() {
   playerOut = false;
   busy = activeOwner !== 1;
   lastIdx = -1;
+  actionMult = 1;
+  clickMode = 'classic';
+  if (typeof clearRectSelect === 'function') clearRectSelect();
+  if (typeof syncToolButtons === 'function') syncToolButtons();
   logs = [];
   totalLogs = 0;
   scoreHistory = [];
@@ -2593,18 +2605,27 @@ function buildCols() {
 
 buildCols();
 $('bt').onchange = buildCols;
+let _spdSeq = 0;
 $('spd').onclick = () => {
   if (netMode) {
     if (netIsHost && netWs && netWs.readyState === 1) {
       spdIdx = (spdIdx + 1) % SPEEDS.length;
       $('spd').textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
-      netWs.send(JSON.stringify({ type: 'set_speed' }));
+      netWs.send(JSON.stringify({ type: 'set_speed', seq: ++_spdSeq }));
     }
     return;
   }
   spdIdx = (spdIdx + 1) % SPEEDS.length;
   $('spd').textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
 };
+if ($('surrender')) {
+  $('surrender').onclick = () => {
+    if (!netMode || !netWs || netWs.readyState !== 1 || over || playerOut) return;
+    const msg = curLang === 'en' ? 'Surrender this match?' : 'Сдаться в этой партии?';
+    if (typeof confirm === 'function' && !confirm(msg)) return;
+    netWs.send(JSON.stringify({ type: 'surrender' }));
+  };
+}
 $('tolobby').onclick = () => {
   if (netMode && netIsHost && netWs && netWs.readyState === 1) {
     netWs.send(JSON.stringify({ type: 'return_lobby' }));
@@ -2730,7 +2751,10 @@ $('play').onclick = () => {
   $('new').style.display = '';
   $('tomenu').style.display = '';
   $('tolobby').style.display = 'none';
+  if ($('surrender')) $('surrender').style.display = 'none';
   $('m-new').style.display = '';
+  $('m-menu').style.display = '';
+  if ($('surrender')) $('surrender').style.display = 'none';
   $('m-menu').textContent = curLang === 'en' ? 'Menu' : 'Меню';
   $('m-menu').disabled = false;
   $('spd').disabled = false;
@@ -3014,13 +3038,18 @@ function applyServerState(st) {
   activeOwner = st.activeOwner;
   netIsHost = !!st.isHost;
   if (typeof st.spdIdx === 'number') {
-    spdIdx = st.spdIdx;
-    $('spd').textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
+    // Обновляем кнопку скорости от сервера только если нет более нового неподтверждённого запроса
+    const sAck = typeof st.spdAckSeq === 'number' ? st.spdAckSeq : 0;
+    if (!netIsHost || sAck >= _spdSeq) {
+      spdIdx = st.spdIdx;
+      $('spd').textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
+    }
   }
   // В сетевой игре скрываем «Новая игра» и «В меню», показываем «В лобби»
   $('new').style.display = 'none';
   $('tomenu').style.display = 'none';
   $('tolobby').style.display = '';
+  if ($('surrender')) $('surrender').style.display = (!st.over && st.you > 0 && st.scores[st.you] > 0) ? '' : 'none';
   $('tolobby').disabled = !netIsHost;
   $('tolobby').title = curLang === 'en'
     ? (netIsHost ? 'Return all players to the room lobby' : 'Only the host can return the room to lobby')
@@ -3041,6 +3070,10 @@ function applyServerState(st) {
   totalLogs = logs.length;
   // Поддерживаем инкрементальную доставку истории очков (только новые точки)
   if (st.scoreHistoryReset) {
+    actionMult = 1;
+    clickMode = 'classic';
+    if (typeof clearRectSelect === 'function') clearRectSelect();
+    if (typeof syncToolButtons === 'function') syncToolButtons();
     scoreHistory = Array.isArray(st.scoreHistoryDelta) ? [...st.scoreHistoryDelta] : (st.scoreHistory || []);
   } else if (Array.isArray(st.scoreHistoryDelta) && st.scoreHistoryDelta.length) {
     scoreHistory = scoreHistory.concat(st.scoreHistoryDelta);
@@ -3080,13 +3113,15 @@ function applyServerState(st) {
     $('log-wrap').style.display = showLogs ? '' : 'none';
     if (sizeChanged) buildGrid();
     showScreen('game');
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { updateMapEdge(); setTimeout(updateMapEdge, 60); });
   }
   renderLog();
   $('msg').textContent = curLang === 'en' ? trCommonMsg(st.msg || '') : (st.msg || '');
   renderNetBoard(st);
   if (st.over && $('end-modal').style.display === 'none') {
     $('m-new').style.display = 'none';
-    $('m-menu').textContent = curLang === 'en' ? 'Lobby' : 'В лобби';
+    $('m-menu').style.display = netIsHost ? '' : 'none';
+    $('m-menu').textContent = curLang === 'en' ? 'Back to Lobby' : 'В лобби';
     $('m-menu').disabled = !netIsHost;
     $('m-menu').title = curLang === 'en' ? (netIsHost ? 'Return all players to lobby' : 'Only the host can return the room to lobby') : (netIsHost ? 'Вернуть всех игроков в лобби' : 'Только хост может вернуть комнату в лобби');
     playSfx(st.winner === st.you ? 'win' : 'lose');
@@ -3110,7 +3145,7 @@ function renderNetBoard(st) {
     const actionable = !over && st.activeOwner === st.you && !playerOut && canAct(i, st.you) && cost(i, st.you) <= ap;
     const cls = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '')
       + (actionable ? ' act' : '') + encEdgeClasses(i, encSet) + (actionable && t.o !== st.you ? ' can' : '')
-      + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (i === lastIdx ? ' last' : '');
+      + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (t.tree && t.o > 0 && hasRelic(t.o, 'wall') ? ' has-wall-icon' : '') + (i === lastIdx ? ' last' : '');
     c.b.className = cls;
     const pendingBase = t.o > 0 && isPendingBase(i, t.o);
     c.m.textContent = t.base ? (t.o === st.you ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
@@ -3731,6 +3766,7 @@ function startTutorial() {
   $('new').style.display = 'none';
   $('tomenu').style.display = 'none';
   $('tolobby').style.display = 'none';
+  if ($('surrender')) $('surrender').style.display = 'none';
   $('spd').style.display = 'none';
   $('end').style.display = 'none';
   $('tut-exit').style.display = '';
@@ -4000,7 +4036,9 @@ function applyGridZoom() {
   const vp = $('grid-viewport'), gz = $('grid-zoom'), lvl = $('zoom-lvl');
   if (!vp || !gz) return;
   const vw = vp.clientWidth || 1, vh = vp.clientHeight || 1;
-  const gw = Math.max(vw, gz.scrollWidth || vw), gh = Math.max(vh, gz.scrollHeight || vh);
+  const grEl = $('grid');
+  const gw = (grEl && grEl.offsetWidth) ? grEl.offsetWidth : vw;
+  const gh = (grEl && grEl.offsetHeight) ? grEl.offsetHeight : vh;
   const minX = Math.min(0, vw - gw * gridZoom);
   const minY = Math.min(0, vh - gh * gridZoom);
   panX = Math.max(minX, Math.min(0, panX));
@@ -4167,6 +4205,7 @@ const I18N_UI = {
     'new': 'Новая игра',
     'tomenu': 'В меню',
     'tolobby': 'В лобби',
+    'surrender': 'Сдаться',
     'tut-back': 'Назад',
     'tut-exit': 'Выйти',
     'm-menu': 'В меню',
@@ -4190,6 +4229,7 @@ const I18N_UI = {
     'new': 'New Game',
     'tomenu': 'Menu',
     'tolobby': 'Back to Lobby',
+    'surrender': 'Surrender',
     'tut-back': 'Back',
     'tut-exit': 'Exit',
     'm-menu': 'Menu',
@@ -4339,6 +4379,7 @@ function trCommonMsg(txt) {
     .replace(/лесопилка ([A-Z0-9]+) \(10 защиты\) стала базой I/, 'sawmill $1 (10 defense) became a Level I Base')
     .replace(/^Комната (.+) не найдена\.$/, 'Room $1 was not found.')
     .replace(/^Партия уже идёт\.$/, 'The match is already in progress.')
+    .replace(/(.+?) сдался\./, '$1 surrendered.')
     .replace(/^Нельзя уменьшить число игроков: сначала освободите слоты\.$/, 'Cannot reduce player count: free up slots first.')
     .replace(/\(отн\./g, '(rel.')
     .replace(/(^|[^а-яё])розовый(?=$|[^а-яё])/gi, '$1Pink');
@@ -4490,6 +4531,11 @@ $('spd').onclick = () => {
 };
 const _prevRender = render;
 render = function() { _prevRender(); _origRenderMsgHook(); };
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('resize', () => {
+    if ($('game') && $('game').style.display !== 'none' && cells.length) updateMapEdge();
+  });
+}
 applyLang(curLang);
 
 </script>

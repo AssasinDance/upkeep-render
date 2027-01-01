@@ -362,7 +362,7 @@
     const toPromote = [];
     for (let i = 0; i < g.length; i++) {
       const t = g[i];
-      if (t.o !== who || t.wall || t.base || t.tree) continue;
+      if (t.o !== who || t.wall || t.base || t.tree || t.relic) continue;
       const nbs = nbTbl[i];
       const hasMaxNeighbor = nbs.some(j => {
         const nt = g[j];

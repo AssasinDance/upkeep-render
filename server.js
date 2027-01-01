@@ -100,7 +100,7 @@ class UpkeepRoom {
   /* Клетка в ожидании превращения в базу I в начале следующего хода (лесопилки ♣ исключены). */
   isPendingBase(i, who) {
     const t = this.g[i];
-    return !t.wall && !t.tree && t.o === who && !t.base && this.findMaxBaseNeighbor(i, who) !== -1;
+    return !t.wall && !t.tree && !t.relic && t.o === who && !t.base && this.findMaxBaseNeighbor(i, who) !== -1;
   }
   cost(i, who, encCache = null) {
     const t = this.g[i];
@@ -839,6 +839,7 @@ class UpkeepRoom {
         over: this.over,
         winner: this.winner,
         ackSeq: conn._lastAckSeq || 0,
+        spdAckSeq: conn._lastSpdAckSeq || 0,
         scoreHistoryReset: (conn._sentMatchId !== this.matchId) || (conn._sentScores > this.scoreHistory.length),
         scoreHistoryDelta: ((conn._sentMatchId !== this.matchId) || (conn._sentScores > this.scoreHistory.length))
           ? this.scoreHistory
@@ -1072,7 +1073,8 @@ class UpkeepRoom {
       }
       this.lastIdx = lastChanged;
       this.broadcastState();
-      if (!this.over && ![...this.g.keys()].some(j => this.canAct(j, you) && this.cost(j, you) <= this.ap)) {
+      const visNow = this.getVisibleSet(you);
+      if (!this.over && ![...this.g.keys()].some(j => (visNow === null || visNow.has(j)) && this.canAct(j, you) && this.cost(j, you) <= this.ap)) {
         this.advanceTurn();
       }
       return;
@@ -1085,7 +1087,24 @@ class UpkeepRoom {
 
     // Только хост может менять скорость ботов во время сетевой игры
     if (msg.type === 'set_speed' && isHost) {
+      if (Number.isInteger(msg.seq) && msg.seq > (sender._lastSpdAckSeq || 0)) {
+        sender._lastSpdAckSeq = msg.seq;
+      }
       this.spdIdx = (this.spdIdx + 1) % 3;
+      this.broadcastState();
+      return;
+    }
+
+    // Сдача игрока в сетевом режиме
+    if (msg.type === 'surrender' && this.started && !this.over && you > 0) {
+      const col = this.slots[you - 1]?.color || 1;
+      for (let i = 0; i < this.g.length; i++) {
+        if (this.g[i].o === you) { this.g[i].o = 0; this.g[i].def = 0; }
+      }
+      this.addLog(you, `${COLN[col]} сдался.`);
+      this.lastMsg = `${COLN[col]} сдался.`;
+      if (this.checkWinner()) { this.broadcastState(); return; }
+      if (this.activeOwner === you) { this.advanceTurn(); return; }
       this.broadcastState();
       return;
     }
