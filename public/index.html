@@ -3819,8 +3819,9 @@ function applyLang(lang) {
     if (el) el.textContent = text;
   }
 
-  // Текстовые метки и заголовки в меню / лобби
-  document.querySelectorAll('label, h2, .opt > span, .log-head > span:first-child, .log-empty').forEach(el => {
+  // Текстовые метки и заголовки в меню / лобби (ТОЛЬКО листовые элементы без вложенных input/#cols!)
+  document.querySelectorAll('label > span, label[for], h2, .opt > span:first-child, .log-head > span:first-child, .log-empty').forEach(el => {
+    if ((el.children && el.children.length > 0) || el.id === 'cols') return;
     if (!el.dataset.ruText) el.dataset.ruText = el.textContent.trim();
     const ru = el.dataset.ruText;
     el.textContent = curLang === 'en' ? (I18N_LABELS[ru] || ru) : ru;
