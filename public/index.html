@@ -466,6 +466,14 @@ button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
 .menu-scr{padding-top:34px;max-width:440px;margin:0 auto}
 .menu-scr h1{font-size:1.8rem;margin-bottom:22px}
 .menu-scr h2{font-size:1.25rem;margin:0 0 18px}
+.tg-link{
+  display:inline-flex;align-items:center;justify-content:center;
+  margin:14px auto 0;width:36px;height:36px;border-radius:50%;
+  color:#fff;opacity:.78;text-decoration:none;
+  transition:opacity .15s ease,transform .15s ease;
+}
+.tg-link:hover{opacity:1;transform:scale(1.1)}
+.tg-link svg{width:26px;height:26px;display:block}
 .menu-stack{display:flex;flex-direction:column;gap:12px;max-width:290px;margin:0 auto}
 .menu-stack .b{width:100%}
 .back-btn{margin-top:12px;opacity:.8}
@@ -530,6 +538,9 @@ select:disabled{opacity:.42;cursor:default}
   font-size:.8rem;line-height:1.4;text-align:center;
 }
 </style>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 </head>
 <body>
 
@@ -541,6 +552,11 @@ select:disabled{opacity:.42;cursor:default}
     <button class="b big" id="go-solo">Одиночная игра</button>
     <button class="b" id="go-net" style="padding:12px 24px;font-size:1.02rem">Сетевая игра</button>
   </div>
+  <a class="tg-link" href="https://t.me/mansuswall" target="_blank" rel="noopener noreferrer" title="Telegram-канал @mansuswall" aria-label="Telegram-канал">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M21.944 4.306a1.1 1.1 0 0 0-1.15-.166L2.94 11.124c-.79.31-.77 1.434.03 1.716l4.66 1.64 1.76 5.56c.24.76 1.19.99 1.74.43l2.58-2.61 4.65 3.43c.65.48 1.58.13 1.75-.66l2.8-13.2a1.1 1.1 0 0 0-.966-1.124ZM9.74 14.37l8.22-5.16c.17-.11.35.12.2.26l-6.77 6.13-.28 3.1-1.37-4.33Z"/>
+    </svg>
+  </a>
 </main>
 
 <!-- ЭКРАН 1Б: Настройка одиночной игры -->

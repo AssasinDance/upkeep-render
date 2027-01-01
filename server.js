@@ -1105,6 +1105,9 @@ class UpkeepRoom {
    (и /ws/<ROOM_CODE>). Пустые комнаты очищаются через 30 минут.
    ============================================================================ */
 const INDEX_HTML = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'));
+const FAVICON_32 = fs.readFileSync(path.join(PUBLIC_DIR, 'favicon-32x32.png'));
+const FAVICON_64 = fs.readFileSync(path.join(PUBLIC_DIR, 'favicon.png'));
+const APPLE_ICON = fs.readFileSync(path.join(PUBLIC_DIR, 'apple-touch-icon.png'));
 const INDEX_HTML_GZ = zlib.gzipSync(INDEX_HTML);
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -1144,6 +1147,12 @@ const server = http.createServer((req, res) => {
     return;
   }
   const acceptGz = String(req.headers['accept-encoding'] || '').includes('gzip');
+  if (url === '/favicon.png' || url === '/favicon-32x32.png' || url === '/apple-touch-icon.png') {
+    const buf = url === '/favicon-32x32.png' ? FAVICON_32 : (url === '/apple-touch-icon.png' ? APPLE_ICON : FAVICON_64);
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+    res.end(buf);
+    return;
+  }
   if (url === '/shared.js') {
     res.writeHead(200, {
       'Content-Type': 'application/javascript; charset=utf-8',
