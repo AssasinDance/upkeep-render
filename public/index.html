@@ -728,6 +728,10 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
       <div id="relic-bar" aria-label="Реликвии"></div>
     </div>
     <div id="zoom-bar" aria-label="Масштаб сетки">
+      <div style="display:inline-flex;align-items:center;gap:6px;margin-right:auto">
+        <button class="b" id="snd-btn" title="Выключить звук" aria-label="Выключить звук" aria-pressed="false" style="font-size:.95rem">🔊</button>
+        <input type="range" id="snd-vol" min="0" max="100" step="5" value="100" title="Громкость эффектов" aria-label="Громкость эффектов" style="width:68px;accent-color:#4cb36b;cursor:pointer">
+      </div>
       <button class="b" id="zoom-out" title="Отдалить">−</button>
       <span id="zoom-lvl">100%</span>
       <button class="b" id="zoom-in" title="Приблизить">+</button>
@@ -858,6 +862,15 @@ let enableRelics = false; // Включены ли реликвии на кар�
 let relicTipTimer = null;
 let scoreHistory = []; // История счёта по раундам для графика в модалке итогов
 let audioCtx = null;   // Лениво инициализируемый AudioContext для процедурных звуков
+let masterGain = null; // Общий узел громкости для всех эффектов
+let soundMuted = false;
+let soundVol = 1;
+try {
+  soundMuted = localStorage.getItem('upkeep_muted') === '1';
+  const sv = parseFloat(localStorage.getItem('upkeep_vol'));
+  if (!isNaN(sv) && sv >= 0 && sv <= 1) soundVol = sv;
+} catch (_) {}
+const _sfxLastAt = {};
 let logs = [];      // Последние записи журнала действий (новые в начале)
 let totalLogs = 0;  // Общий счётчик всех событий в текущей партии
 let activeRelicKeys = [];              // Реликвии, реально размещённые на текущей карте
@@ -1026,20 +1039,73 @@ function getVisibleSet(who = 1) {
    ============================================================================ */
 
 /* --- ПРОЦЕДУРНЫЕ ЗВУКИ И ВИЗУАЛЬНЫЙ «СОК» --- */
+function ensureAudioCtx() {
+  if (soundMuted) return null;
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audioCtx = new AC();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.setValueAtTime(soundMuted ? 0 : soundVol, audioCtx.currentTime);
+    masterGain.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === 'suspended') {
+    try { const p = audioCtx.resume(); if (p && typeof p.catch === 'function') p.catch(() => {}); } catch (_) {}
+  }
+  return audioCtx;
+}
+function syncSoundBtn() {
+  const btn = document.getElementById('snd-btn');
+  const en = typeof curLang !== 'undefined' && curLang === 'en';
+  if (btn) {
+    const off = soundMuted || soundVol <= 0;
+    btn.textContent = off ? '🔇' : '🔊';
+    const lbl = en ? (off ? 'Unmute sound' : 'Mute sound') : (off ? 'Включить звук' : 'Выключить звук');
+    btn.title = lbl;
+    if (btn.setAttribute) {
+      btn.setAttribute('aria-label', lbl);
+      btn.setAttribute('aria-pressed', off ? 'true' : 'false');
+    }
+  }
+  const volEl = document.getElementById('snd-vol');
+  if (volEl) {
+    volEl.value = String(Math.round((soundMuted ? 0 : soundVol) * 100));
+    const vLbl = en ? 'Effects volume' : 'Громкость эффектов';
+    volEl.title = vLbl;
+    if (volEl.setAttribute) volEl.setAttribute('aria-label', vLbl);
+  }
+}
+// Одноразовая разблокировка AudioContext после первого явного жеста пользователя
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  const _unlockAudio = () => {
+    try { ensureAudioCtx(); } catch (_) {}
+    document.removeEventListener('pointerdown', _unlockAudio);
+    document.removeEventListener('keydown', _unlockAudio);
+  };
+  document.addEventListener('pointerdown', _unlockAudio, { once: true });
+  document.addEventListener('keydown', _unlockAudio, { once: true });
+}
 function playSfx(type) {
+  if (soundMuted || soundVol <= 0) return;
+  // Защита от наслаивания частых обычных звуков при быстрых сериях кликов/ходов ботов
+  if (type === 'take' || type === 'fort' || type === 'def' || type === 'strip') {
+    const ts = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (_sfxLastAt[type] && ts - _sfxLastAt[type] < 65) return;
+    _sfxLastAt[type] = ts;
+  }
   try {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-    const now = audioCtx.currentTime;
+    const ctx = ensureAudioCtx();
+    if (!ctx || !masterGain) return;
+    const now = ctx.currentTime;
     const beep = (freq, dur, wave = 'sine', vol = 0.06, slideTo = 0, delay = 0) => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
       osc.type = wave;
       osc.frequency.setValueAtTime(freq, now + delay);
       if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + delay + dur);
       gain.gain.setValueAtTime(vol, now + delay);
       gain.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
-      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.connect(gain); gain.connect(masterGain);
       osc.start(now + delay); osc.stop(now + delay + dur + 0.01);
     };
     if (type === 'take') beep(420, 0.08, 'sine', 0.045, 520);
@@ -1052,6 +1118,7 @@ function playSfx(type) {
     else if (type === 'relic') { beep(523, 0.1, 'sine', 0.055); beep(659, 0.1, 'sine', 0.055, 0, 0.07); beep(784, 0.18, 'sine', 0.06, 0, 0.14); }
     else if (type === 'win') { [523, 659, 784, 1046].forEach((f, idx) => beep(f, 0.2, 'sine', 0.055, 0, idx * 0.09)); }
     else if (type === 'lose') { [330, 294, 247].forEach((f, idx) => beep(f, 0.22, 'triangle', 0.05, 0, idx * 0.12)); }
+    else if (type === 'draw') { [440, 440, 392].forEach((f, idx) => beep(f, 0.16, 'sine', 0.045, 0, idx * 0.12)); }
   } catch (_) {}
 }
 
@@ -3853,6 +3920,36 @@ function setGridZoom(next, cx = null, cy = null) {
   if (gridZoom <= 1.01) { gridZoom = 1; panX = 0; panY = 0; }
   applyGridZoom();
 }
+if ($('snd-btn')) {
+  $('snd-btn').onclick = () => {
+    soundMuted = !soundMuted;
+    if (!soundMuted && soundVol <= 0) soundVol = 0.7;
+    try {
+      localStorage.setItem('upkeep_muted', soundMuted ? '1' : '0');
+      localStorage.setItem('upkeep_vol', String(soundVol));
+    } catch (_) {}
+    if (masterGain && audioCtx) {
+      masterGain.gain.setTargetAtTime(soundMuted ? 0 : soundVol, audioCtx.currentTime, 0.015);
+    }
+    syncSoundBtn();
+    if (!soundMuted) playSfx('take');
+  };
+}
+if ($('snd-vol')) {
+  $('snd-vol').oninput = e => {
+    const v = Math.max(0, Math.min(100, +e.target.value || 0)) / 100;
+    soundVol = v;
+    soundMuted = v <= 0;
+    try {
+      localStorage.setItem('upkeep_vol', String(soundVol));
+      localStorage.setItem('upkeep_muted', soundMuted ? '1' : '0');
+    } catch (_) {}
+    if (masterGain && audioCtx) {
+      masterGain.gain.setTargetAtTime(soundMuted ? 0 : soundVol, audioCtx.currentTime, 0.015);
+    }
+    syncSoundBtn();
+  };
+}
 $('zoom-in').onclick = () => {
   const vp = $('grid-viewport');
   setGridZoom(gridZoom + 0.25, (vp.clientWidth || 1) / 2, (vp.clientHeight || 1) / 2);
@@ -4242,6 +4339,7 @@ function applyLang(lang) {
   if (msgEl && msgEl.textContent) msgEl.textContent = trCommonMsg(msgEl.textContent);
 
   // Перерисовываем текущий экран
+  if (typeof syncSoundBtn === 'function') syncSoundBtn();
   if (typeof syncToolButtons === 'function') syncToolButtons();
   const ncEl = document.getElementById('menu-net-create');
   if (ncEl && ncEl.style && ncEl.style.display !== 'none' && !netMode && typeof buildNetSlots === 'function') buildNetSlots();
