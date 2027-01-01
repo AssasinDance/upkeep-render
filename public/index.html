@@ -88,9 +88,24 @@
 }
 
 /* Базовая типографика и центрирование макета */
-html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:"Rubik",system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select,textarea{font-family:inherit}
 main{max-width:580px;margin:0 auto;padding:16px;text-align:center}
-h1{font-size:1.3rem;margin:4px 0 12px}
+h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4px 0 12px;letter-spacing:-.02em}
+#menu-home h1{font-size:clamp(2.8rem,11vw,4.1rem);margin:10px 0 26px;font-weight:500;line-height:1.05}
+.logo-dot{display:inline-block;width:.22em;height:.22em;border-radius:26%;background:#4cb36b;margin-left:.09em;vertical-align:.02em}
+/* Компактный переключатель языка RU / EN под кнопкой «Сетевая игра» */
+.lang-sw{
+  display:inline-flex;align-items:center;gap:4px;margin:14px auto 0;
+  padding:3px;border-radius:10px;background:var(--panel);border:1px solid var(--border);
+}
+.lang-btn{
+  border:0;background:transparent;color:var(--fg);opacity:.65;
+  padding:5px 14px;border-radius:7px;font-size:.82rem;font-weight:600;
+  cursor:pointer;transition:background .15s ease,opacity .15s ease,color .15s ease;
+}
+.lang-btn:hover{opacity:.95}
+.lang-btn.active{background:#4cb36b;color:#fff;opacity:1}
 .ap{font-weight:700;margin-bottom:8px}
 
 /* Строка счёта: только цветные иконки с числом клеток внутри.
@@ -541,16 +556,23 @@ select:disabled{opacity:.42;cursor:default}
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
 <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@400;500;600;700&family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
 
 <!-- ЭКРАН 1А: Стартовое меню (Одиночная / Сетевая игра) -->
 <main id="menu-home" class="menu-scr">
-  <h1>upkeep</h1>
+  <h1>upkeep<span class="logo-dot" aria-hidden="true"></span></h1>
   <div class="menu-stack">
     <button class="b big" id="go-tut" style="background:#2f9a58;border-color:#2f9a58">Обучение</button>
     <button class="b big" id="go-solo">Одиночная игра</button>
     <button class="b" id="go-net" style="padding:12px 24px;font-size:1.02rem">Сетевая игра</button>
+  </div>
+  <div class="lang-sw" id="lang-sw" role="group" aria-label="Language / Язык">
+    <button type="button" class="lang-btn active" data-lang="ru">RU</button>
+    <button type="button" class="lang-btn" data-lang="en">EN</button>
   </div>
   <a class="tg-link" href="https://t.me/mansuswall" target="_blank" rel="noopener noreferrer" title="Telegram-канал @mansuswall" aria-label="Telegram-канал">
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -561,7 +583,7 @@ select:disabled{opacity:.42;cursor:default}
 
 <!-- ЭКРАН 1Б: Настройка одиночной игры -->
 <main id="menu-solo" class="menu-scr" style="display:none">
-  <h1>upkeep</h1>
+  <h1>upkeep<span class="logo-dot" aria-hidden="true"></span></h1>
   <div class="opt">
     <label for="sz">Размер сетки</label>
     <select id="sz">
@@ -603,8 +625,7 @@ select:disabled{opacity:.42;cursor:default}
 
 <!-- ЭКРАН 1В: Выбор режима сетевой игры -->
 <main id="menu-net" class="menu-scr" style="display:none">
-  <h1>upkeep</h1>
-  <h2>Сетевая игра</h2>
+  <h1>upkeep<span class="logo-dot" aria-hidden="true"></span></h1>
   <div class="menu-stack">
     <button class="b big" id="go-net-create">Создать новую</button>
     <button class="b" id="go-net-join" style="padding:12px 24px;font-size:1.02rem">Присоединиться по коду</button>
@@ -614,7 +635,7 @@ select:disabled{opacity:.42;cursor:default}
 
 <!-- ЭКРАН 1Г: Создание сетевой комнаты -->
 <main id="menu-net-create" class="menu-scr" style="display:none">
-  <h1>upkeep</h1>
+  <h1>upkeep<span class="logo-dot" aria-hidden="true"></span></h1>
   <h2>Создание комнаты</h2>
   <div class="room-box">
     <div><div style="font-size:.72rem;opacity:.65;text-align:left">Код для подключения</div><div class="room-code" id="room-code">0000</div></div>
@@ -659,7 +680,7 @@ select:disabled{opacity:.42;cursor:default}
 
 <!-- ЭКРАН 1Д: Присоединение к комнате по коду -->
 <main id="menu-net-join" class="menu-scr" style="display:none">
-  <h1>upkeep</h1>
+  <h1>upkeep<span class="logo-dot" aria-hidden="true"></span></h1>
   <h2>Присоединиться по коду</h2>
   <div class="menu-stack">
     <input class="join-inp" id="join-code" placeholder="1234" maxlength="10">
@@ -672,7 +693,7 @@ select:disabled{opacity:.42;cursor:default}
 
 <!-- ЭКРАН 2: Игровое поле, управление, журнал действий и правила -->
 <main id="game" style="display:none">
-  <h1>upkeep</h1>
+  <h1>upkeep<span class="logo-dot" aria-hidden="true"></span></h1>
   <div class="ap" id="ap-wrap">Ход <span id="trn">1</span> · Ресурсы: <span id="ap">4</span></div>
   <div id="tut-box" style="display:none">
     <div id="tut-head"><span id="tut-step">Шаг 1</span><button class="b" id="tut-back">Назад</button></div>
@@ -3631,6 +3652,258 @@ _vpEl.addEventListener('click', e => {
     _didPan = false;
   }
 }, true);
+
+
+/* ============================================================================
+   ЛОКАЛИЗАЦИЯ RU / EN (переключение без перезагрузки, сохраняется в localStorage)
+   ============================================================================ */
+let curLang = 'ru';
+try {
+  const savedLang = localStorage.getItem('upkeep_lang');
+  if (savedLang === 'en' || savedLang === 'ru') curLang = savedLang;
+} catch (_) {}
+
+const I18N_UI = {
+  ru: {
+    'go-tut': 'Обучение',
+    'go-solo': 'Одиночная игра',
+    'go-net': 'Сетевая игра',
+    'play': 'Начать игру',
+    'solo-back': 'Назад',
+    'go-net-create': 'Создать комнату',
+    'go-net-join': 'Присоединиться по коду',
+    'net-back': 'Назад',
+    'copy-code': 'Копировать',
+    'net-start': 'Запустить игру',
+    'net-create-back': 'Назад',
+    'join-go': 'Присоединиться',
+    'net-join-back': 'Назад',
+    'end': 'Закончить ход',
+    'new': 'Новая игра',
+    'tomenu': 'В меню',
+    'tolobby': 'В лобби',
+    'tut-back': 'Назад',
+    'tut-exit': 'Выйти',
+    'm-close': 'Закрыть',
+    'm-menu': 'В меню',
+    'm-new': 'Новая игра'
+  },
+  en: {
+    'go-tut': 'Tutorial',
+    'go-solo': 'Solo Game',
+    'go-net': 'Multiplayer',
+    'play': 'Start Game',
+    'solo-back': 'Back',
+    'go-net-create': 'Create Room',
+    'go-net-join': 'Join by Code',
+    'net-back': 'Back',
+    'copy-code': 'Copy',
+    'net-start': 'Start Game',
+    'net-create-back': 'Back',
+    'join-go': 'Join',
+    'net-join-back': 'Back',
+    'end': 'End Turn',
+    'new': 'New Game',
+    'tomenu': 'Menu',
+    'tolobby': 'Lobby',
+    'tut-back': 'Back',
+    'tut-exit': 'Exit',
+    'm-close': 'Close',
+    'm-menu': 'Menu',
+    'm-new': 'New Game'
+  }
+};
+
+const I18N_LABELS = {
+  'Размер сетки': 'Grid Size',
+  'Количество ботов': 'Bots',
+  'Ваш цвет': 'Your Color',
+  'Показывать координаты': 'Show Coordinates',
+  'Включить реликвии': 'Enable Relics',
+  'Журнал действий': 'Action Log',
+  'Игроков': 'Players',
+  'Создать комнату': 'Create Room',
+  'Присоединиться по коду': 'Join by Code',
+  'Пока нет ходов.': 'No moves yet.'
+};
+
+const I18N_COLORS_EN = ['', 'Blue', 'Red', 'Green', 'Yellow', 'Purple', 'Teal', 'Brown', 'Pink'];
+const I18N_STRATS_EN = {
+  aggro: 'aggressor (rushes bases & ♣)',
+  safe:  'cautious (fortifies ♣, protects bases & saves AP)',
+  uni:   'balanced (economy & base growth)'
+};
+const I18N_RELICS_EN = {
+  knife: { name: 'Knife', desc: 'strip undefended tile for free (0 AP)' },
+  ram:   { name: 'Ram',   desc: 'destroy all enemy defense for 1 AP' },
+  wall:  { name: 'Wall',  desc: 'stripping your bases & ♣ costs 5 AP' },
+  flask: { name: 'Flask', desc: 'fortifying ♣ turns it into Base I (resets def to 0)' },
+  pick:  { name: 'Pick',  desc: 'break a wall for free (0 AP)' }
+};
+
+const I18N_TUT_EN = [
+  ['Step 1 · Resources & Income', '“AP” is what you can spend this turn; “income” is how much AP you receive next turn (from bases and sawmills ♣). Click the highlighted bar at the top.'],
+  ['Step 2 · Claim a Tile', 'Claiming an adjacent empty tile costs 1 AP. Click tile C4 next to your base.'],
+  ['Step 3 · Sawmill (♣)', 'Tiles marked with ♣ are sawmills. They grant +1 AP every turn while you own them. Claim sawmill D4 for 1 AP.'],
+  ['Step 4 · Fortify a Tile', 'Clicking your own ordinary tile adds +1 defense for 1 AP. Enemies must spend 1 AP per defense point to break through. Fortify C4.'],
+  ['Step 5 · Upgrade Base (I → II)', 'Base B4 is surrounded on all 4 sides, so you can upgrade it. Level I gives 1 AP/turn, Level II gives 2 AP/turn (plus defense rises with level). Upgrade B4 for 1 AP.'],
+  ['Step 6 · Upgrade Cost Scales (II → III)', 'You spent all AP, the opponent took a turn, and now you have fresh income. Upgrade cost equals current level — upgrade B4 to Level III for 2 AP (base income becomes 3 AP/turn).'],
+  ['Step 7 · Upgrade Base (III → IV)', 'Upgrade B4 to Level IV for 3 AP (base income becomes 4 AP/turn).'],
+  ['Step 8 · Claim Tile C5', 'You have 1 AP left. Claim the empty tile C5 below to open a path toward the center.'],
+  ['Step 9 · Max Level (IV → V)', 'Your new turn brought full income. Upgrade B4 to max Level V for 4 AP (base income: 5 AP/turn and defense 4).'],
+  ['Step 10 · Base Expansion (Pending ◷)', 'Your own ordinary tiles adjacent to a surrounded Level V base (including C4) get a clock icon ◷ — at the start of your next turn they automatically become Base I keeping their defense. Meanwhile you can fortify C4 for 1 AP.'],
+  ['Step 11 · Base & Sawmill Synergy', 'Every base gets +1 AP/turn for EACH adjacent base or sawmill ♣. Claim sawmill C3 — once pending tile C4 becomes a base next turn, C3 will boost its income.'],
+  ['Step 12 · Multiplier Buttons (×1 / ×5 / ×10 / ×30)', 'Below the board are multiplier buttons controlling how much AP to spend per click (capped by available AP). Select ×5 and click D4 to pour both remaining AP into it.'],
+  ['Step 13 · Clear an Enemy Tile', 'The bot captured sawmill D4 and stripped defense from pending tile C4. At the start of your turn C4 automatically became Base I (and if an enemy strips a Level II–V base, its level drops by 1). Click D5 to clear it for 1 AP.'],
+  ['Step 14 · Build a Corner Contour (1/2)', 'Contours can use board edges as boundaries. Head to the top-left corner: claim empty tile B2 for 1 AP.'],
+  ['Step 15 · Build a Corner Contour (2/2)', 'Claim empty tile B1 for 1 AP — together with the top and left edges this encloses 3 tiles (A1, A2, A3).'],
+  ['Step 16 · Free Corner Contour Capture', 'Region A1–A2–A3 touches two adjacent edges with NO enemies inside — so it pulses in turquoise. Click A1 to capture all 3 tiles for FREE.'],
+  ['Step 17 · Wall-Assisted Contour', 'Walls (E1 and E2) also act as contour boundaries! Claim empty tile D3 for 1 AP to enclose C1–C2–D1–D2 with the walls and top edge.'],
+  ['Step 18 · Free Wall-Contour Capture', 'All 4 tiles (C1, C2, D1, D2) with no enemies inside glow as one turquoise region — contours NEVER capture enemy tiles, but take neutral ones (including sawmill D1) for free. Click D2.'],
+  ['Step 19 · One Step Closer to Ram', 'Claim empty tile E3 (1 AP).'],
+  ['Step 20 · Strip Enemy Defense', 'To clear a fortified enemy tile, remove its defense first (1 AP per point). Click F3 (defense 4).'],
+  ['Step 21 · Strip Enemy Color', 'Defense is gone. Click F3 again to strip the opponent color for 1 AP.'],
+  ['Step 22 · Claim Tile F3', 'Click empty F3 once more to claim it for 1 AP right next to the relic.'],
+  ['Step 23 · Sawmill → Base I (10 Defense)', 'Reaching 10 defense on a sawmill ♣ transforms it into a Level I base (defense is kept). You have enough AP for ten fortifications — select ×10 and click sawmill D1.'],
+  ['Step 24 · Capture Relic “Ram”', 'Claim the “Ram” relic (⛨) on G3 for 1 AP — it destroys ALL enemy defense for 1 AP.'],
+  ['Step 25 · Use the Ram', 'Feel the difference! Click enemy tile G4 (defense 5) — Ram wipes ALL defense in a single hit for 1 AP.']
+];
+
+const _origTutStepsRu = TUT_STEPS.map(s => ({ title: s.title, text: s.text }));
+const _origColnRu = [...COLN];
+const _origStratsRu = {};
+for (const k of Object.keys(S)) _origStratsRu[k] = S[k].d;
+const _origRelicsRu = {};
+for (const k of Object.keys(RELICS)) _origRelicsRu[k] = { name: RELICS[k].name, desc: RELICS[k].desc };
+const _origSpeedLabelsRu = SPEEDS.map(s => s.label);
+
+function trCommonMsg(txt) {
+  if (!txt || curLang !== 'en') return txt;
+  return String(txt)
+    .replace(/^Ваш ход\./, 'Your turn.')
+    .replace(/^Первым ходит:/, 'First turn:')
+    .replace(/^Ход:/, 'Turn:')
+    .replace(/Клетка захвачена\./, 'Tile claimed.')
+    .replace(/Клетка укреплена: защита (\d+)\./, 'Tile fortified: defense $1.')
+    .replace(/Защита врага снижена до (\d+)\./, 'Enemy defense reduced to $1.')
+    .replace(/База улучшена до уровня ([IVX]+)\. Доход \+1\./, 'Base upgraded to Level $1. Income +1.')
+    .replace(/Клетка освобождена\. Нажмите ещё раз, чтобы захватить за 1\./, 'Tile cleared. Click again to claim for 1 AP.')
+    .replace(/Ресурсы закончились — ход переходит сопернику…/, 'Out of AP — passing turn…')
+    .replace(/Не хватает ресурсов \(нужно (\d+)\)\./, 'Not enough AP (need $1).')
+    .replace(/Недостаточно ресурсов\./, 'Not enough AP.')
+    .replace(/Это действие сейчас недоступно\./, 'This action is currently unavailable.')
+    .replace(/Базу можно улучшать только когда она окружена вашими клетками или препятствиями\./, 'A base can only be upgraded when surrounded by your tiles or walls.')
+    .replace(/Выберите вторую клетку области\./, 'Select the second corner of the area.')
+    .replace(/Следуйте подсказкам обучения\./, 'Follow the tutorial prompts.')
+    .replace(/Все шаги выполнены\./, 'All steps completed.')
+    .replace(/Обучение пройдено!/, 'Tutorial complete!')
+    .replace(/Вы освоили основные механики upkeep и испытали Таран в деле\. Нажмите «Выйти», чтобы сыграть партию\./, 'You learned the core mechanics of upkeep and tried out the Ram. Click Exit to play a match.')
+    .replace(/Вы выбыли: у вас не осталось клеток\. Боты играют дальше до победы одного из них\./, 'You were eliminated: no tiles left. Bots continue playing.')
+    .replace(/Ресурс захвачен! \+1 в каждый следующий ход, пока клетка ваша\./, 'Sawmill claimed! +1 AP each turn while owned.')
+    .replace(/База захвачена! Её доход добавится со следующего хода\./, 'Base claimed! Its income starts next turn.');
+}
+
+function applyLang(lang) {
+  curLang = lang === 'en' ? 'en' : 'ru';
+  try { localStorage.setItem('upkeep_lang', curLang); } catch (_) {}
+  document.documentElement.lang = curLang;
+
+  // Подсветка кнопок RU / EN
+  document.querySelectorAll('#lang-sw .lang-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.lang === curLang);
+  });
+
+  // Основные кнопки
+  const ui = I18N_UI[curLang];
+  for (const [id, text] of Object.entries(ui)) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  }
+
+  // Текстовые метки и заголовки в меню / лобби
+  document.querySelectorAll('label, h2, .opt > span, .log-head > span:first-child, .log-empty').forEach(el => {
+    if (!el.dataset.ruText) el.dataset.ruText = el.textContent.trim();
+    const ru = el.dataset.ruText;
+    el.textContent = curLang === 'en' ? (I18N_LABELS[ru] || ru) : ru;
+  });
+
+  // Обновляем строку Ход / Ресурсы и скорость
+  const apWrap = document.getElementById('ap-wrap');
+  if (apWrap) {
+    const trnVal = document.getElementById('trn')?.textContent || '1';
+    const apVal = document.getElementById('ap')?.textContent || '4';
+    apWrap.innerHTML = curLang === 'en'
+      ? `Turn <span id="trn">${trnVal}</span> · AP: <span id="ap">${apVal}</span>`
+      : `Ход <span id="trn">${trnVal}</span> · Ресурсы: <span id="ap">${apVal}</span>`;
+  }
+  SPEEDS[2].label = curLang === 'en' ? 'Instant' : _origSpeedLabelsRu[2];
+  const spdBtn = document.getElementById('spd');
+  if (spdBtn) spdBtn.textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
+
+  // Цвета, стратегии и реликвии
+  for (let i = 1; i <= 8; i++) {
+    COLN[i] = curLang === 'en' ? I18N_COLORS_EN[i] : _origColnRu[i];
+  }
+  for (const k of Object.keys(S)) {
+    S[k].d = curLang === 'en' ? (I18N_STRATS_EN[k] || _origStratsRu[k]) : _origStratsRu[k];
+  }
+  for (const k of Object.keys(RELICS)) {
+    RELICS[k].name = curLang === 'en' ? I18N_RELICS_EN[k].name : _origRelicsRu[k].name;
+    RELICS[k].desc = curLang === 'en' ? I18N_RELICS_EN[k].desc : _origRelicsRu[k].desc;
+  }
+
+  // Шаги обучения
+  for (let i = 0; i < TUT_STEPS.length; i++) {
+    if (curLang === 'en' && I18N_TUT_EN[i]) {
+      TUT_STEPS[i].title = I18N_TUT_EN[i][0];
+      TUT_STEPS[i].text = I18N_TUT_EN[i][1];
+    } else if (_origTutStepsRu[i]) {
+      TUT_STEPS[i].title = _origTutStepsRu[i].title;
+      TUT_STEPS[i].text = _origTutStepsRu[i].text;
+    }
+  }
+
+  // Переводим текущее сообщение #msg если оно уже есть
+  const msgEl = document.getElementById('msg');
+  if (msgEl && msgEl.textContent) msgEl.textContent = trCommonMsg(msgEl.textContent);
+
+  // Перерисовываем текущий экран
+  if (typeof syncToolButtons === 'function') syncToolButtons();
+  if (typeof tutActive !== 'undefined' && tutActive && typeof renderTutorial === 'function') renderTutorial();
+  else if (typeof cells !== 'undefined' && cells.length && !netMode) render();
+}
+
+// Подключаем кнопки RU / EN
+document.querySelectorAll('#lang-sw .lang-btn').forEach(btn => {
+  btn.onclick = () => applyLang(btn.dataset.lang);
+});
+
+// Перехватываем #msg.textContent для автоматического перевода в английском режиме
+const _origRenderMsgHook = () => {
+  if (curLang === 'en') {
+    const m = document.getElementById('msg');
+    if (m && m.textContent) {
+      const tr = trCommonMsg(m.textContent);
+      if (tr !== m.textContent) m.textContent = tr;
+    }
+    const apEl = document.getElementById('ap');
+    if (apEl && apEl.textContent) {
+      apEl.textContent = apEl.textContent
+        .replace(/доход/g, 'income')
+        .replace(/ход соперника/g, "opponent's turn")
+        .replace(/выбыли \(наблюдение\)/g, 'eliminated (spectating)')
+        .replace(/выбыли/g, 'eliminated');
+    }
+  }
+};
+const _prevSpdClick = $('spd').onclick;
+$('spd').onclick = () => {
+  if (_prevSpdClick) _prevSpdClick();
+  $('spd').textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
+};
+const _prevRender = render;
+render = function() { _prevRender(); _origRenderMsgHook(); };
+applyLang(curLang);
 
 </script>
 </body>
