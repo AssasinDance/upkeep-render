@@ -558,7 +558,7 @@ class UpkeepRoom {
         this.recordScores();
         this.decayRelations();
         this.penalizeLeader();
-        if (this.checkWinner()) return;
+        if (this.checkWinner()) { this.broadcastState(); return; }
       }
       next = this.turnOrder[this.turnPos];
       if (this.cnt(next) > 0) break;
@@ -881,16 +881,9 @@ class UpkeepRoom {
         this.slots[openIdx].role = 'human';
         this.slots[openIdx].ready = false;
       }
-    } else {
-      // 4) Фоллбэк во время активной игры: если у живого игрока оборвалась связь,
-      //    занимаем отключённый слот, чтобы персонаж не «повисал» без игрока.
-      const dcIdx = this.slots.findIndex(s => (s.role === 'human' || s.role === 'host') && !s.connId);
-      if (dcIdx !== -1) {
-        this.slots[dcIdx].connId = conn.id;
-        if (clientId) this.slots[dcIdx].clientId = clientId;
-        if (dcIdx === 0 || !this.hostConnId) this.hostConnId = conn.id;
-      }
     }
+    // Если партия уже идёт и clientId не совпал ни с одним игроком —
+    // клиент остаётся наблюдателем (you: 0) и не перехватывает чужой отключённый слот.
     if (this.started) this.broadcastState();
     else this.broadcastLobby();
   }
@@ -903,7 +896,7 @@ class UpkeepRoom {
       if (!this.started) {
         this.slots[idx].ready = false;
         this.slots[idx].clientId = null;
-        if (idx !== 0) this.slots[idx].role = 'wait';
+        this.slots[idx].role = 'wait';
       }
     }
     if (conn.id === this.hostConnId && !this.started) {
@@ -939,10 +932,18 @@ class UpkeepRoom {
       if (Number.isInteger(msg.N) && msg.N >= 5 && msg.N <= 32) this.N = msg.N;
       if (typeof msg.enableRelics === 'boolean') this.enableRelics = msg.enableRelics;
       if (Array.isArray(msg.slots) && msg.slots.length >= 2 && msg.slots.length <= 8 && msg.slots.every(x => x && typeof x === 'object' && !Array.isArray(x))) {
+        // Не даём хосту тихо перевести подключённых игроков в наблюдатели при уменьшении числа слотов
+        const highestConnIdx = this.slots.reduce((mx, sl, i) => sl.connId ? i : mx, -1);
+        if (msg.slots.length <= highestConnIdx) {
+          this.sendTo(sender, { type: 'error', message: 'Нельзя уменьшить число игроков: сначала освободите слоты.' });
+          this.broadcastLobby();
+          return;
+        }
         const nextSlots = msg.slots.map((s, idx) => {
           const prev = this.slots[idx];
-          const keepConn = idx === 0 ? this.hostConnId : (prev?.connId || null);
-          const role = idx === 0 ? 'host' : (keepConn ? 'human' : (s.role === 'bot' ? 'bot' : 'wait'));
+          const keepConn = prev?.connId || null;
+          const isSlotHost = !!keepConn && keepConn === this.hostConnId;
+          const role = isSlotHost ? 'host' : (keepConn ? 'human' : (s.role === 'bot' ? 'bot' : 'wait'));
           const color = Number.isInteger(s.color) ? Math.max(1, Math.min(8, s.color)) : (idx % 8) + 1;
           return {
             role,
@@ -950,20 +951,22 @@ class UpkeepRoom {
             strat: ['random', 'aggro', 'safe', 'uni'].includes(s.strat) ? s.strat : 'random',
             connId: keepConn,
             clientId: role === 'bot' ? null : (prev?.clientId || null),
-            ready: role === 'host' || role === 'bot' ? true : !!prev?.ready,
+            ready: isSlotHost || role === 'bot' ? true : !!prev?.ready,
             name: COLN[color]
           };
         });
-        // Гарантируем, что у ботов нет такого же цвета, как у игроков
-        const usedByHumans = new Set(nextSlots.filter(x => x.role !== 'bot').map(x => x.color));
-        const usedAll = new Set(usedByHumans);
+        // Гарантируем уникальность цветов между ВСЕМИ участниками (сначала люди, потом боты/ожидающие)
+        const usedColors = new Set();
         for (const sl of nextSlots) {
-          if (sl.role === 'bot') {
-            if (usedByHumans.has(sl.color)) {
-              sl.color = pickFreeColor(usedAll);
-              sl.name = COLN[sl.color];
-            }
-            usedAll.add(sl.color);
+          if (sl.role === 'host' || sl.role === 'human') {
+            if (usedColors.has(sl.color)) { sl.color = pickFreeColor(usedColors); sl.name = COLN[sl.color]; }
+            usedColors.add(sl.color);
+          }
+        }
+        for (const sl of nextSlots) {
+          if (sl.role !== 'host' && sl.role !== 'human') {
+            if (usedColors.has(sl.color)) { sl.color = pickFreeColor(usedColors); sl.name = COLN[sl.color]; }
+            usedColors.add(sl.color);
           }
         }
         this.slots = nextSlots;
@@ -977,6 +980,10 @@ class UpkeepRoom {
     if (msg.type === 'set_color' && !this.started && you > 0) {
       if (!Number.isInteger(msg.color) || msg.color < 1 || msg.color > 8) return;
       const c = msg.color;
+      if (this.slots.some((x, i) => i !== you - 1 && (x.role === 'host' || x.role === 'human') && x.connId && x.color === c)) {
+        this.broadcastLobby();
+        return;
+      }
       this.slots[you - 1].color = c;
       this.slots[you - 1].name = COLN[c];
       const used = new Set(this.slots.filter((x, i) => i === you - 1 || x.role !== 'bot').map(x => x.color));
@@ -1090,8 +1097,10 @@ class UpkeepRoom {
       this.started = false;
       this.over = false;
       this.lastIdx = -1;
-      this.slots.forEach((s, idx) => {
-        s.ready = idx === 0 || s.role === 'bot';
+      this.slots.forEach(s => {
+        const isSlotHost = !!s.connId && s.connId === this.hostConnId;
+        s.role = isSlotHost ? 'host' : (s.connId ? 'human' : (s.role === 'bot' ? 'bot' : 'wait'));
+        s.ready = isSlotHost || s.role === 'bot';
       });
       this.broadcastLobby();
       return;

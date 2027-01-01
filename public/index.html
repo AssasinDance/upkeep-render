@@ -715,7 +715,7 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
   </div>
   <label class="opt chk" for="n-rel" id="n-rel-row"><span>Включить реликвии</span><input type="checkbox" id="n-rel"></label>
   <div id="n-slots"></div>
-  <div class="net-note" id="net-status" role="status" aria-live="polite" aria-atomic="true">Локальное лобби: для реальной игры по интернету потребуется подключить WebSocket-сервер.</div>
+  <div class="net-note" id="net-status" role="status" aria-live="polite" aria-atomic="true">Подключение к серверу игры…</div>
   <div class="menu-stack">
     <button class="b big" id="net-start">Запустить игру</button>
     <button class="b back-btn" id="net-create-back">Назад</button>
@@ -2271,16 +2271,9 @@ function rightClickAct(i) {
   if (over || busy || playerOut) return;
   if (netMode && netWs && netWs.readyState === 1) {
     const t = g[i];
-    if (!t || t.fog) return;
-    let tries = (t.o === netYou && t.base) ? 5 : 10;
-    let rem = ap;
-    for (let k = 0; k < tries && rem >= 1; k++) {
-      const c = cost(i, netYou);
-      if (c > rem) break;
-      netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult }));
-      rem -= c;
-      if (t.o !== netYou && t.o !== 0 && k >= (t.def || 0)) break;
-    }
+    if (!t || t.fog || activeOwner !== netYou || !canAct(i, netYou)) return;
+    const mult = (t.o === netYou && t.base) ? 5 : 10;
+    netWs.send(JSON.stringify({ type: 'act', cell: i, mult, seq: ++_optSeq }));
     return;
   }
   const t = g[i];
@@ -2786,6 +2779,9 @@ let netWs = null;
 let netMode = false;
 let netYou = 0;
 let netIsHost = false;
+let netManualClose = false;
+let netReconTimer = null;
+let netReconTries = 0;
 
 function displayCode(code) {
   return String(code || '').trim().toUpperCase().replace(/^UPK-?/i, '');
@@ -2816,6 +2812,9 @@ function wsUrlForRoom(code, mode) {
 }
 
 function closeNet() {
+  netManualClose = true;
+  if (netReconTimer) { clearTimeout(netReconTimer); netReconTimer = null; }
+  netReconTries = 0;
   if (netWs) { try { netWs.close(); } catch (_) {} netWs = null; }
   netMode = false;
   netYou = 0;
@@ -2828,17 +2827,33 @@ function connectNetRoom(code, onReady, mode) {
     $('join-msg').textContent = curLang === 'en' ? 'Open the game through the game server (http://localhost:3000 or Render), not as a file:// URL.' : 'Откройте игру через сервер игры (http://localhost:3000 или Render), а не как file://.';
     return;
   }
+  netManualClose = false;
   const ws = new WebSocket(wsUrlForRoom(code, mode));
   netWs = ws;
   netMode = true;
 
-  ws.onopen = () => { if (onReady) onReady(ws); };
+  ws.onopen = () => { netReconTries = 0; if (onReady) onReady(ws); };
   ws.onerror = () => {
     $('net-status').textContent = curLang === 'en' ? 'Could not connect to the game server. Make sure the server is running.' : 'Не удалось подключиться к серверу игры. Проверьте, что сервер запущен.';
     $('join-msg').textContent = curLang === 'en' ? 'Could not connect to the room.' : 'Ошибка подключения к комнате.';
   };
   ws.onclose = () => {
-    if (netWs === ws) { netWs = null; }
+    if (netWs !== ws) return;
+    netWs = null;
+    if (netManualClose || !roomCode) return;
+    if (netReconTries < 3) {
+      netReconTries++;
+      const reconMsg = curLang === 'en' ? `Connection lost. Reconnecting (${netReconTries}/3)…` : `Связь потеряна. Переподключение (${netReconTries}/3)…`;
+      $('net-status').textContent = reconMsg;
+      if ($('game').style.display !== 'none') $('msg').textContent = reconMsg;
+      netReconTimer = setTimeout(() => {
+        if (!netManualClose && roomCode) { connectNetRoom(roomCode, null, 'join'); }
+      }, 1500);
+    } else {
+      const lostMsg = curLang === 'en' ? 'Disconnected from server.' : 'Соединение с сервером разорвано.';
+      $('net-status').textContent = lostMsg;
+      if ($('game').style.display !== 'none') $('msg').textContent = lostMsg;
+    }
   };
   ws.onmessage = ev => {
     let data;
@@ -3935,7 +3950,7 @@ act = function(i) {
     const a = rectStart, b = i;
     clearRectSelect();
     if (netMode && netWs && netWs.readyState === 1) {
-      netWs.send(JSON.stringify({ type: 'act', cell: b, mult: actionMult, rect: [a, b] }));
+      netWs.send(JSON.stringify({ type: 'act', cell: b, mult: actionMult, rect: [a, b], seq: ++_optSeq }));
       return null;
     }
     const r1 = Math.min(a / N | 0, b / N | 0), r2 = Math.max(a / N | 0, b / N | 0);
@@ -4323,6 +4338,8 @@ function trCommonMsg(txt) {
     .replace(/колба превратила ♣ ([A-Z0-9]+) в базу I/, 'Flask turned sawmill ♣ $1 into a Level I Base')
     .replace(/лесопилка ([A-Z0-9]+) \(10 защиты\) стала базой I/, 'sawmill $1 (10 defense) became a Level I Base')
     .replace(/^Комната (.+) не найдена\.$/, 'Room $1 was not found.')
+    .replace(/^Партия уже идёт\.$/, 'The match is already in progress.')
+    .replace(/^Нельзя уменьшить число игроков: сначала освободите слоты\.$/, 'Cannot reduce player count: free up slots first.')
     .replace(/\(отн\./g, '(rel.')
     .replace(/(^|[^а-яё])розовый(?=$|[^а-яё])/gi, '$1Pink');
 }
