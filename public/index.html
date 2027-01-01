@@ -88,15 +88,14 @@
 }
 
 /* Базовая типографика и центрирование макета */
-html,body{margin:0;background:var(--bg);color:var(--fg);font-family:"Rubik",system-ui,-apple-system,"Segoe UI",sans-serif}
-button,input,select,textarea{font-family:inherit}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:580px;margin:0 auto;padding:16px;text-align:center}
 h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4px 0 12px;letter-spacing:-.02em}
 #menu-home h1{font-size:clamp(2.8rem,11vw,4.1rem);margin:10px 0 26px;font-weight:500;line-height:1.05}
 .logo-dot{display:inline-block;width:.22em;height:.22em;border-radius:26%;background:#4cb36b;margin-left:.09em;vertical-align:.02em}
 /* Компактный переключатель языка RU / EN под кнопкой «Сетевая игра» */
 .lang-sw{
-  display:inline-flex;align-items:center;gap:4px;margin:14px auto 0;
+  display:flex;width:fit-content;align-items:center;gap:4px;margin:14px auto 0;
   padding:3px;border-radius:10px;background:var(--panel);border:1px solid var(--border);
 }
 .lang-btn{
@@ -482,7 +481,7 @@ button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
 .menu-scr h1{font-size:1.8rem;margin-bottom:22px}
 .menu-scr h2{font-size:1.25rem;margin:0 0 18px}
 .tg-link{
-  display:inline-flex;align-items:center;justify-content:center;
+  display:flex;align-items:center;justify-content:center;
   margin:14px auto 0;width:36px;height:36px;border-radius:50%;
   color:#fff;opacity:.78;text-decoration:none;
   transition:opacity .15s ease,transform .15s ease;
@@ -558,7 +557,7 @@ select:disabled{opacity:.42;cursor:default}
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@400;500;600;700&family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
 
