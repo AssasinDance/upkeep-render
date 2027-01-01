@@ -2991,7 +2991,7 @@ function applyOptimisticNetAction(i, mult, you, isReplay = false) {
       for (let k = 0; k < g.length; k++) paintSingleNetCell(k, you, encSet);
     } else {
       paintSingleNetCell(i, you, encSet);
-      const nbs = neighbors(i);
+      const nbs = nb(i);
       for (let k = 0; k < nbs.length; k++) paintSingleNetCell(nbs[k], you, encSet);
       // Если захват/снятие могло замкнуть новый контур — обновляем и его бирюзовую рамку сразу
       if (encSet.size > 0) for (const ei of encSet) paintSingleNetCell(ei, you, encSet);
@@ -3998,9 +3998,14 @@ function trCommonMsg(txt) {
     .replace(/Игра окончена: победил (.+?)!/, 'Game over: $1 wins!')
     .replace(/Игра окончена: (.+?) занял всю сетку!/, 'Game over: $1 captured the entire board!')
     .replace(/(.+?) победил!/, '$1 wins!')
-    .replace(/\bсиний\b/gi, 'Blue').replace(/\bкрасный\b/gi, 'Red').replace(/\bзелёный\b/gi, 'Green')
-    .replace(/\bжёлтый\b/gi, 'Yellow').replace(/\bфиолетовый\b/gi, 'Purple').replace(/\bбирюзовый\b/gi, 'Teal')
-    .replace(/\bкоричневый\b/gi, 'Brown').replace(/\bрозовый\b/gi, 'Pink');
+    .replace(/(^|[^а-яё])синий(?=$|[^а-яё])/gi, '$1Blue')
+    .replace(/(^|[^а-яё])красный(?=$|[^а-яё])/gi, '$1Red')
+    .replace(/(^|[^а-яё])зелёный(?=$|[^а-яё])/gi, '$1Green')
+    .replace(/(^|[^а-яё])жёлтый(?=$|[^а-яё])/gi, '$1Yellow')
+    .replace(/(^|[^а-яё])фиолетовый(?=$|[^а-яё])/gi, '$1Purple')
+    .replace(/(^|[^а-яё])бирюзовый(?=$|[^а-яё])/gi, '$1Teal')
+    .replace(/(^|[^а-яё])коричневый(?=$|[^а-яё])/gi, '$1Brown')
+    .replace(/(^|[^а-яё])розовый(?=$|[^а-яё])/gi, '$1Pink');
 }
 
 function applyLang(lang) {
