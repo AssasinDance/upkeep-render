@@ -691,7 +691,7 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
   </div>
   <label class="opt chk" for="n-rel" id="n-rel-row"><span>Включить реликвии</span><input type="checkbox" id="n-rel"></label>
   <div id="n-slots"></div>
-  <div class="net-note" id="net-status">Локальное лобби: для реальной игры по интернету потребуется подключить WebSocket-сервер.</div>
+  <div class="net-note" id="net-status" role="status" aria-live="polite" aria-atomic="true">Локальное лобби: для реальной игры по интернету потребуется подключить WebSocket-сервер.</div>
   <div class="menu-stack">
     <button class="b big" id="net-start">Запустить игру</button>
     <button class="b back-btn" id="net-create-back">Назад</button>
@@ -703,9 +703,10 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
   <h1>upkeep<span class="logo-dot" aria-hidden="true"></span></h1>
   <h2>Присоединиться по коду</h2>
   <div class="menu-stack">
+    <label for="join-code" style="font-size:.86rem;opacity:.8;text-align:left;margin-bottom:-6px">Код комнаты</label>
     <input class="join-inp" id="join-code" placeholder="1234" maxlength="10">
     <button class="b big" id="join-go">Присоединиться</button>
-    <div id="join-msg"></div>
+    <div id="join-msg" role="alert" aria-live="assertive" aria-atomic="true"></div>
     <div class="net-note">Введите код комнаты (например, 6SRX или UPK-6SRX), чтобы подключиться к игре.</div>
     <button class="b back-btn" id="net-join-back">Назад</button>
   </div>
@@ -717,7 +718,7 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
   <div class="ap" id="ap-wrap">Ход <span id="trn">1</span> · Ресурсы: <span id="ap">4</span></div>
   <div id="tut-box" style="display:none">
     <div id="tut-head"><span id="tut-step">Шаг 1</span><button class="b" id="tut-back">Назад</button></div>
-    <div id="tut-text"></div>
+    <div id="tut-text" aria-live="polite"></div>
   </div>
   <div id="sc"></div>
   <div id="play-wrap">
@@ -747,7 +748,7 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
         <button class="b" id="tolobby" style="display:none">В лобби</button>
         <button class="b" id="tut-exit" style="display:none;grid-column:1 / -1">Выйти</button>
       </div>
-        <div id="msg"></div>
+        <div id="msg" role="status" aria-live="polite" aria-atomic="true"></div>
       </div>
       <div id="click-tools">
         <div class="tool-row" id="mult-bar" aria-label="Ресурсов за клик">
@@ -757,13 +758,13 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
           <button class="tbtn m-30" data-mult="30">×30</button>
         </div>
         <div class="tool-row mode-row" id="mode-bar" aria-label="Режим клика">
-          <button class="tbtn mode-btn active" data-mode="classic" title="Классический клик по одной клетке">
+          <button class="tbtn mode-btn active" data-mode="classic" title="Классический клик по одной клетке" aria-label="Классический клик по одной клетке" aria-pressed="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
               <rect x="6" y="6" width="12" height="12" rx="2"/>
               <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
             </svg>
           </button>
-          <button class="tbtn mode-btn" data-mode="rect" title="Выбор области: первый угол → второй угол">
+          <button class="tbtn mode-btn" data-mode="rect" title="Выбор области: первый угол → второй угол" aria-label="Выбор области: первый угол → второй угол" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.5" stroke-linejoin="round">
               <rect x="4" y="5" width="16" height="14" rx="2"/>
               <circle cx="5.5" cy="6.5" r="2.3" fill="#ffe07d" stroke="currentColor" stroke-width="1.2"/>
@@ -781,7 +782,7 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
 </main>
 
 <!-- МОДАЛЬНОЕ ОКНО ИТОГОВ ПАРТИИ С ГРАФИКОМ СЧЁТА -->
-<div id="end-modal" style="display:none" role="dialog" aria-modal="true">
+<div id="end-modal" style="display:none" role="dialog" aria-modal="true" aria-labelledby="m-title">
   <div class="modal-card">
     <button class="modal-close" id="m-close" title="Закрыть">×</button>
     <h2 id="m-title">Игра окончена</h2>
@@ -1239,9 +1240,9 @@ function showEndModal(titleText, subText) {
   const closeBtn = $('m-close');
   if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
 }
-function closeEndModal() {
+function closeEndModal(restoreFocus = true) {
   $('end-modal').style.display = 'none';
-  const prev = typeof window !== 'undefined' ? window._lastFocusBeforeModal : null;
+  const prev = restoreFocus && typeof window !== 'undefined' ? window._lastFocusBeforeModal : null;
   if (prev && typeof prev.focus === 'function') {
     try { prev.focus(); } catch (_) {}
   }
@@ -1265,7 +1266,7 @@ function renderRelicBar() {
       ? (isOwn ? 'owned' : owner > 0 ? `by ${ownerName}` : 'unclaimed')
       : (isOwn ? 'у вас' : owner > 0 ? `у ${ownerName}` : 'свободна');
     const title = `${rk.name} (${status}): ${rk.desc}`;
-    return `<div class="rb-i${isOwn ? ' own' : ''}" data-rk="${key}" title="${title}">${rk.sym}</div>`;
+    return `<button type="button" class="rb-i${isOwn ? ' own' : ''}" data-rk="${key}" title="${title}" aria-label="${title}">${rk.sym}</button>`;
   }).join('');
   // Поддержка тапа на телефоне: показывает описание реликвии в #relic-tip
   bar.querySelectorAll('.rb-i').forEach(el => {
@@ -1355,6 +1356,24 @@ function describeAction(who, i, r, prevOwner, srcIdx) {
 /* Создаёт сетку (N+1)×(N+1) с буквенными подписями столбцов сверху и
    числовыми подписями строк слева. Кнопки клеток создаются один раз за партию
    и сохраняются в cells[], чтобы при обновлениях работали плавные CSS-переходы. */
+let _focusCellIdx = 0;
+function cellAriaLabel(i, t, myOwner, actionable) {
+  const en = typeof curLang !== 'undefined' && curLang === 'en';
+  const xy = coord(i);
+  if (!t || t.fog) return en ? `${xy}, unexplored tile` : `${xy}, неизвестная клетка`;
+  if (t.wall) return en ? `${xy}, wall` : `${xy}, стена`;
+  const parts = [xy];
+  if (t.o === myOwner) parts.push(en ? 'your' : 'ваша');
+  else if (t.o > 0) parts.push(en ? (NAMES[t.o] || 'enemy') : (NAMES[t.o] || 'соперника'));
+  else parts.push(en ? 'neutral' : 'нейтральная');
+  if (t.base) parts.push(en ? `base level ${ROM[t.lvl]}` : `база ${ROM[t.lvl]}`);
+  else if (t.tree) parts.push(en ? 'sawmill' : 'лесопилка');
+  else if (t.relic && RELICS[t.relic]) parts.push((en ? 'relic ' : 'реликвия ') + RELICS[t.relic].name);
+  else parts.push(en ? 'tile' : 'клетка');
+  if (t.def > 0) parts.push(en ? `defense ${t.def}` : `защита ${t.def}`);
+  if (actionable) parts.push(en ? 'action available' : 'доступно действие');
+  return parts.join(', ');
+}
 function buildGrid() {
   const el = $('grid');
   el.innerHTML = '';
@@ -1394,7 +1413,28 @@ function buildGrid() {
     if (idx === _lastGridClickIdx && nowTs - _lastGridClickAt < 45) return;
     _lastGridClickIdx = idx;
     _lastGridClickAt = nowTs;
+    _focusCellIdx = idx;
     act(idx);
+  };
+  el.onkeydown = e => {
+    const key = e.key;
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;
+    if (!cells.length) return;
+    e.preventDefault();
+    let cur = _focusCellIdx;
+    const r = cur / N | 0, c = cur % N;
+    if (key === 'ArrowLeft' && c > 0) cur--;
+    else if (key === 'ArrowRight' && c < N - 1) cur++;
+    else if (key === 'ArrowUp' && r > 0) cur -= N;
+    else if (key === 'ArrowDown' && r < N - 1) cur += N;
+    else if (key === 'Home') cur = e.ctrlKey ? 0 : r * N;
+    else if (key === 'End') cur = e.ctrlKey ? (N * N - 1) : (r * N + N - 1);
+    if (cur !== _focusCellIdx && cells[cur]) {
+      if (cells[_focusCellIdx]) cells[_focusCellIdx].b.tabIndex = -1;
+      _focusCellIdx = cur;
+      cells[cur].b.tabIndex = 0;
+      if (typeof cells[cur].b.focus === 'function') cells[cur].b.focus();
+    }
   };
   el.onpointermove = e => {
     if (tutActive || clickMode !== 'rect' || rectStart === -1) return;
@@ -1419,6 +1459,9 @@ function buildGrid() {
   $('game').style.maxWidth = N >= 14 ? '680px' : '580px';
   el.style.setProperty('--rfs', N <= 8 ? '.78rem' : N <= 10 ? '.66rem' : N <= 12 ? '.58rem' : N <= 16 ? '.48rem' : N <= 24 ? '.28rem' : '.2rem');
   el.classList.toggle('grid-dense', N >= 24);
+  if (el.setAttribute) {
+    el.setAttribute('aria-label', (typeof curLang !== 'undefined' && curLang === 'en') ? `Game board, ${N} by ${N}` : `Игровое поле, ${N} на ${N}`);
+  }
 
   // Если включена нотация — строим сетку (N+1)×(N+1) с осями, иначе чистую N×N
   el.style.gridTemplateColumns = showNotation ? `${axW} repeat(${N}, minmax(0, 1fr))` : `repeat(${N}, minmax(0, 1fr))`;
@@ -1470,6 +1513,7 @@ function buildGrid() {
       });
       b.append(m, lv, d, ...rc);
       b.dataset.i = String(i);
+      b.tabIndex = i === 0 ? 0 : -1;
       frag.appendChild(b);
       cells.push({ b, m, lv, d, rc });
     }
@@ -1620,7 +1664,7 @@ function render() {
       tip = curLang === 'en' ? `${prefix}Wall: Pickaxe breaks for 0 AP` : `${prefix}Преграда: кирка ломает за 0 Р`;
     }
     if (c.b.title !== tip) c.b.title = tip;
-
+    if (c.b.setAttribute) c.b.setAttribute('aria-label', cellAriaLabel(i, t, 1, actionable));
     c.b.disabled = over || busy || playerOut || (!!t.wall && !actionable);
   }
 
@@ -2547,6 +2591,12 @@ $('tolobby').onclick = () => {
 const SCREENS = ['menu-home', 'menu-solo', 'menu-net', 'menu-net-create', 'menu-net-join', 'game'];
 function showScreen(id) {
   for (const s of SCREENS) $(s).style.display = s === id ? '' : 'none';
+  const cur = $(id);
+  const heading = cur && typeof cur.querySelector === 'function' ? cur.querySelector('h2, h1') : null;
+  if (heading && typeof heading.focus === 'function') {
+    heading.tabIndex = -1;
+    try { heading.focus({ preventScroll: true }); } catch (_) {}
+  }
 }
 
 /* Состояние локального сетевого лобби */
@@ -2575,7 +2625,7 @@ function buildNetSlots() {
     const colOpts = Array.from({ length: 8 }, (_, k) => k + 1)
       .map(c => `<option value="${c}"${sl.color === c ? ' selected' : ''}>${COLN[c]}</option>`).join('');
     const stratOpts = sl.role === 'bot'
-      ? `<select data-act="strat" data-i="${idx}">
+      ? `<select data-act="strat" data-i="${idx}" aria-label="${en ? `Player ${idx+1} strategy` : `Игрок ${idx+1} — стратегия`}">
            <option value="random"${sl.strat === 'random' ? ' selected' : ''}>${en ? 'Random' : 'Случайная'}</option>
            <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>${en ? 'Aggressive' : 'Агрессор'}</option>
            <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>${en ? 'Cautious' : 'Осторожный'}</option>
@@ -2584,8 +2634,8 @@ function buildNetSlots() {
       : `<span style="opacity:.6;font-size:.78rem">${sl.role === 'host' ? (en ? 'Ready' : 'готово') : (en ? 'Waiting…' : 'ожидание…')}</span>`;
     return `<div class="n-slot">
       <i class="n-dot" style="background:var(--c${sl.color})"></i>
-      <select data-act="role" data-i="${idx}"${idx === 0 ? ' disabled' : ''}>${roleOpts}</select>
-      <select data-act="color" data-i="${idx}">${colOpts}</select>
+      <select data-act="role" data-i="${idx}" aria-label="${en ? `Player ${idx+1} role` : `Игрок ${idx+1} — роль`}"${idx === 0 ? ' disabled' : ''}>${roleOpts}</select>
+      <select data-act="color" data-i="${idx}" aria-label="${en ? `Player ${idx+1} color` : `Игрок ${idx+1} — цвет`}">${colOpts}</select>
       ${stratOpts}
     </div>`;
   }).join('');
@@ -2693,8 +2743,8 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     }
   });
 }
-$('m-new').onclick = () => { $('end-modal').style.display = 'none'; start(); };
-$('m-menu').onclick = () => { $('end-modal').style.display = 'none'; gid++; showScreen('menu-home'); };
+$('m-new').onclick = () => { closeEndModal(false); start(); };
+$('m-menu').onclick = () => { closeEndModal(false); gid++; showScreen('menu-home'); };
 
 /* ============================================================================
    9. СЕТЕВОЙ АДАПТЕР PARTYKIT (WebSocket)
@@ -2815,14 +2865,14 @@ function renderNetLobby(serverSlots) {
           : (en ? 'Player (Waiting)' : 'Игрок (ожидание)');
     const roleSel = idx === 0 || !netIsHost || sl.occupied
       ? `<span style="opacity:.9;font-size:.8rem">${roleLabel}</span>`
-      : `<select data-act="role" data-i="${idx}">
+      : `<select data-act="role" data-i="${idx}" aria-label="${en ? `Player ${idx+1} role` : `Игрок ${idx+1} — роль`}">
            <option value="bot"${sl.role === 'bot' ? ' selected' : ''}>${en ? 'Bot' : 'Бот'}</option>
            <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>${en ? 'Player (Waiting)' : 'Игрок (ожидание)'}</option>
          </select>`;
     // Не-хост может менять ТОЛЬКО свой собственный цвет; хост — любой цвет
     const canEditColor = netIsHost || isMe;
     const humanColors = new Set(serverSlots.filter(x => x.role !== 'bot').map(x => x.color));
-    const colSel = `<select data-act="color" data-i="${idx}"${canEditColor ? '' : ' disabled'}>` +
+    const colSel = `<select data-act="color" data-i="${idx}" aria-label="${en ? `Player ${idx+1} color` : `Игрок ${idx+1} — цвет`}"${canEditColor ? '' : ' disabled'}>` +
       Array.from({ length: 8 }, (_, k) => k + 1)
         .map(c => {
           const blockedForBot = sl.role === 'bot' && humanColors.has(c);
@@ -2830,7 +2880,7 @@ function renderNetLobby(serverSlots) {
         }).join('') +
       '</select>';
     const stratSel = sl.role === 'bot'
-      ? `<select data-act="strat" data-i="${idx}"${!netIsHost ? ' disabled' : ''}>
+      ? `<select data-act="strat" data-i="${idx}" aria-label="${en ? `Player ${idx+1} strategy` : `Игрок ${idx+1} — стратегия`}"${!netIsHost ? ' disabled' : ''}>
            <option value="random"${sl.strat === 'random' ? ' selected' : ''}>${en ? 'Random' : 'Случайная'}</option>
            <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>${en ? 'Aggressive' : 'Агрессор'}</option>
            <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>${en ? 'Cautious' : 'Осторожный'}</option>
@@ -3009,7 +3059,7 @@ function renderNetBoard(st) {
       if (c.b.className !== 'c fog') c.b.className = 'c fog';
       c.m.textContent = ''; c.lv.textContent = ''; c.d.textContent = '';
       for (const sp of c.rc) sp.textContent = '';
-      c.b.title = ''; c.b.disabled = true;
+      c.b.title = ''; if (c.b.setAttribute) c.b.setAttribute('aria-label', cellAriaLabel(i, t, st.you, false)); c.b.disabled = true;
       continue;
     }
     const actionable = !over && st.activeOwner === st.you && !playerOut && canAct(i, st.you) && cost(i, st.you) <= ap;
@@ -3025,6 +3075,7 @@ function renderNetBoard(st) {
     if (t.base && t.o > 0) RELIC_KEYS.filter(k => hasRelic(t.o, k)).slice(0, 4).forEach((k, idx) => { cornerSyms[idx] = RELICS[k].sym; });
     else if (t.tree && t.o > 0 && hasRelic(t.o, 'wall')) cornerSyms[0] = RELICS.wall.sym;
     for (let idx = 0; idx < 4; idx++) c.rc[idx].textContent = cornerSyms[idx];
+    if (c.b.setAttribute) c.b.setAttribute('aria-label', cellAriaLabel(i, t, st.you, actionable));
     c.b.disabled = over || st.activeOwner !== st.you || playerOut || (!!t.wall && !actionable);
   }
   renderRelicBar();
@@ -3230,7 +3281,7 @@ $('net-create-back').onclick = () => { closeNet(); showScreen('menu-net'); };
 $('net-join-back').onclick = () => { closeNet(); showScreen('menu-net'); };
 $('tomenu').onclick = () => { closeNet(); gid++; $('end-modal').style.display = 'none'; showScreen('menu-home'); };
 $('m-menu').onclick = () => {
-  $('end-modal').style.display = 'none';
+  closeEndModal(false);
   if (netMode) {
     if (netIsHost && netWs && netWs.readyState === 1) netWs.send(JSON.stringify({ type: 'return_lobby' }));
     return;
@@ -3239,7 +3290,7 @@ $('m-menu').onclick = () => {
   showScreen('menu-home');
 };
 $('m-new').onclick = () => {
-  $('end-modal').style.display = 'none';
+  closeEndModal(false);
   if (netMode && netWs && netWs.readyState === 1 && netIsHost) netWs.send(JSON.stringify({ type: 'rematch' }));
   else if (!netMode) start();
 };
@@ -3265,9 +3316,15 @@ function stopTutBot() {
   tutBusy = false;
 }
 function syncToolButtons() {
-  document.querySelectorAll('#mult-bar .tbtn').forEach(b => b.classList.toggle('active', +b.dataset.mult === actionMult));
+  document.querySelectorAll('#mult-bar .tbtn').forEach(b => {
+    const isAct = +b.dataset.mult === actionMult;
+    b.classList.toggle('active', isAct);
+    if (b.setAttribute) b.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+  });
   document.querySelectorAll('#mode-bar .mode-btn').forEach(b => {
-    b.classList.toggle('active', b.dataset.mode === clickMode);
+    const isAct = b.dataset.mode === clickMode;
+    b.classList.toggle('active', isAct);
+    if (b.setAttribute) b.setAttribute('aria-pressed', isAct ? 'true' : 'false');
     if (b.dataset.mode === 'rect') {
       b.disabled = tutActive;
       b.title = curLang === 'en'
@@ -4109,6 +4166,7 @@ const I18N_LABELS = {
   'Создание комнаты': 'Create Room',
   'Создать комнату': 'Create Room',
   'Код для подключения': 'Room Code',
+  'Код комнаты': 'Room Code',
   'Присоединиться по коду': 'Join with a Code',
   'Введите код комнаты (например, 6SRX или UPK-6SRX), чтобы подключиться к игре.': 'Enter the room code (e.g., 6SRX or UPK-6SRX) to join the game.',
   'Пока нет ходов.': 'No moves yet.',
@@ -4246,7 +4304,9 @@ function applyLang(lang) {
 
   // Подсветка кнопок RU / EN
   document.querySelectorAll('#lang-sw .lang-btn').forEach(b => {
-    b.classList.toggle('active', b.dataset.lang === curLang);
+    const isAct = b.dataset.lang === curLang;
+    b.classList.toggle('active', isAct);
+    if (b.setAttribute) b.setAttribute('aria-pressed', isAct ? 'true' : 'false');
   });
 
   // Основные кнопки
@@ -4268,10 +4328,14 @@ function applyLang(lang) {
     tgLink.setAttribute('aria-label', curLang === 'en' ? 'Telegram channel' : 'Telegram-канал');
   }
   const zOut = document.getElementById('zoom-out'), zIn = document.getElementById('zoom-in');
-  if (zOut) zOut.title = curLang === 'en' ? 'Zoom out' : 'Отдалить';
-  if (zIn) zIn.title = curLang === 'en' ? 'Zoom in' : 'Приблизить';
+  if (zOut) { const t = curLang === 'en' ? 'Zoom Out' : 'Отдалить'; zOut.title = t; if (zOut.setAttribute) zOut.setAttribute('aria-label', t); }
+  if (zIn) { const t = curLang === 'en' ? 'Zoom In' : 'Приблизить'; zIn.title = t; if (zIn.setAttribute) zIn.setAttribute('aria-label', t); }
   const classicBtn = typeof document.querySelector === 'function' ? document.querySelector('#mode-bar .mode-btn[data-mode="classic"]') : null;
-  if (classicBtn) classicBtn.title = curLang === 'en' ? 'Single-Tile Click' : 'Классический клик по одной клетке';
+  if (classicBtn) { const t = curLang === 'en' ? 'Single-Tile Click' : 'Классический клик по одной клетке'; classicBtn.title = t; if (classicBtn.setAttribute) classicBtn.setAttribute('aria-label', t); }
+  const rectBtn = typeof document.querySelector === 'function' ? document.querySelector('#mode-bar .mode-btn[data-mode="rect"]') : null;
+  if (rectBtn) { const t = curLang === 'en' ? 'Area Selection: First Corner → Second Corner' : 'Выбор области: первый угол → второй угол'; rectBtn.title = t; if (rectBtn.setAttribute) rectBtn.setAttribute('aria-label', t); }
+  const grEl = document.getElementById('grid');
+  if (grEl && grEl.setAttribute) grEl.setAttribute('aria-label', curLang === 'en' ? `Game board, ${N} by ${N}` : `Игровое поле, ${N} на ${N}`);
   const _ariaMap = [
     ['relic-bar', 'Реликвии', 'Relics'],
     ['zoom-bar', 'Масштаб сетки', 'Board Zoom'],
