@@ -638,7 +638,7 @@ select:disabled{opacity:.42;cursor:default}
   <h1>upkeep<span class="logo-dot" aria-hidden="true"></span></h1>
   <h2>Создание комнаты</h2>
   <div class="room-box">
-    <div><div style="font-size:.72rem;opacity:.65;text-align:left">Код для подключения</div><div class="room-code" id="room-code">0000</div></div>
+    <div><div id="net-code-lbl" style="font-size:.72rem;opacity:.65;text-align:left">Код для подключения</div><div class="room-code" id="room-code">0000</div></div>
     <button class="b" id="copy-code" style="padding:7px 12px;font-size:.82rem">Копировать</button>
   </div>
   <div class="opt">
@@ -1472,14 +1472,18 @@ function render() {
     if (t.base) {
       const adjBonus = nb(i).filter(j => g[j].base || g[j].tree).length;
       const inc = t.lvl + adjBonus;
-      tip = `${prefix}База ${ROM[t.lvl]}: +${inc} Р/ход` + (adjBonus ? ` (база ${t.lvl} + соседство ${adjBonus})` : '');
+      tip = curLang === 'en'
+        ? `${prefix}Base ${ROM[t.lvl]}: +${inc} AP/turn` + (adjBonus ? ` (base ${t.lvl} + synergy ${adjBonus})` : '')
+        : `${prefix}База ${ROM[t.lvl]}: +${inc} Р/ход` + (adjBonus ? ` (база ${t.lvl} + соседство ${adjBonus})` : '');
     } else if (t.relic) {
       const rk = RELICS[t.relic];
-      tip = `${prefix}Реликвия «${rk.name}»: ${rk.desc}`;
+      tip = curLang === 'en'
+        ? `${prefix}Relic "${rk.name}": ${rk.desc}`
+        : `${prefix}Реликвия «${rk.name}»: ${rk.desc}`;
     } else if (t.tree) {
-      tip = `${prefix}Лесопилка ♣: +1 Р/ход`;
+      tip = curLang === 'en' ? `${prefix}Sawmill ♣: +1 AP/turn` : `${prefix}Лесопилка ♣: +1 Р/ход`;
     } else if (t.wall && hasRelic(1, 'pick')) {
-      tip = `${prefix}Преграда: кирка ломает за 0 Р`;
+      tip = curLang === 'en' ? `${prefix}Wall: Pickaxe breaks for 0 AP` : `${prefix}Преграда: кирка ломает за 0 Р`;
     }
     if (c.b.title !== tip) c.b.title = tip;
 
@@ -1488,7 +1492,11 @@ function render() {
 
   renderRelicBar();
   $('trn').textContent = turn;
-  $('ap').textContent = playerOut ? 'выбыли (наблюдение)' : (activeOwner === 1 ? `${ap} (доход ${apFor(1)})` : 'ход соперника');
+  $('ap').textContent = playerOut
+    ? (curLang === 'en' ? 'eliminated (spectating)' : 'выбыли (наблюдение)')
+    : (activeOwner === 1
+        ? (curLang === 'en' ? `${ap} (income ${apFor(1)})` : `${ap} (доход ${apFor(1)})`)
+        : (curLang === 'en' ? "opponent's turn" : 'ход соперника'));
   $('end').disabled = over || busy || playerOut;
   // Иконки счёта идут строго в реальном случайном порядке ходов (turnOrder).
   const _soloOrder = (Array.isArray(turnOrder) && turnOrder.length === PL) ? turnOrder : Array.from({ length: PL }, (_, k) => k + 1);
@@ -1502,11 +1510,16 @@ function render() {
       let relTxt = '';
       if (o >= 2 && rel[o]) {
         const rv = rel[o][1];
-        relTxt = ` · Отношение к вам: ${rv > 0 ? '+' + rv : rv}`;
+        relTxt = curLang === 'en'
+          ? ` · Relation to you: ${rv > 0 ? '+' + rv : rv}`
+          : ` · Отношение к вам: ${rv > 0 ? '+' + rv : rv}`;
       }
       const rCnt = countRelics(o);
-      const relicTxt = rCnt > 0 ? ` · Реликвий: ${rCnt}/${totalRelics}` : '';
-      const title = `${NAMES[o]}: ${n}${stratTxt}${relTxt}${relicTxt}` + (n === 0 ? ' (выбыл)' : '');
+      const relicTxt = rCnt > 0
+        ? (curLang === 'en' ? ` · Relics: ${rCnt}/${totalRelics}` : ` · Реликвий: ${rCnt}/${totalRelics}`)
+        : '';
+      const outTxt = n === 0 ? (curLang === 'en' ? ' (eliminated)' : ' (выбыл)') : '';
+      const title = `${NAMES[o]}: ${n}${stratTxt}${relTxt}${relicTxt}${outTxt}`;
       return `<span class="${cls}" style="background-color:var(--p${o})" title="${title}">${n}</span>`;
     })
     .join('');
@@ -2627,18 +2640,19 @@ function renderNetLobby(serverSlots) {
   const box = $('n-slots');
   box.innerHTML = serverSlots.map((sl, idx) => {
     const isMe = (idx + 1) === netYou;
+    const en = curLang === 'en';
     const roleLabel = sl.role === 'host'
-      ? (isMe ? 'Вы (хост)' : 'Хост')
+      ? (isMe ? (en ? 'You (host)' : 'Вы (хост)') : (en ? 'Host' : 'Хост'))
       : sl.role === 'human'
-        ? (isMe ? 'Вы' : 'Игрок')
+        ? (isMe ? (en ? 'You' : 'Вы') : (en ? 'Player' : 'Игрок'))
         : sl.role === 'bot'
-          ? 'Бот'
-          : 'Игрок (ожидание)';
+          ? (en ? 'Bot' : 'Бот')
+          : (en ? 'Player (waiting)' : 'Игрок (ожидание)');
     const roleSel = idx === 0 || !netIsHost || sl.occupied
       ? `<span style="opacity:.9;font-size:.8rem">${roleLabel}</span>`
       : `<select data-act="role" data-i="${idx}">
-           <option value="bot"${sl.role === 'bot' ? ' selected' : ''}>Бот</option>
-           <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>Игрок (ожидание)</option>
+           <option value="bot"${sl.role === 'bot' ? ' selected' : ''}>${en ? 'Bot' : 'Бот'}</option>
+           <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>${en ? 'Player (waiting)' : 'Игрок (ожидание)'}</option>
          </select>`;
     // Не-хост может менять ТОЛЬКО свой собственный цвет; хост — любой цвет
     const canEditColor = netIsHost || isMe;
@@ -2652,16 +2666,16 @@ function renderNetLobby(serverSlots) {
       '</select>';
     const stratSel = sl.role === 'bot'
       ? `<select data-act="strat" data-i="${idx}"${!netIsHost ? ' disabled' : ''}>
-           <option value="random"${sl.strat === 'random' ? ' selected' : ''}>Случайная</option>
-           <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>Агрессор</option>
-           <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>Осторожный</option>
-           <option value="uni"${sl.strat === 'uni' ? ' selected' : ''}>Универсал</option>
+           <option value="random"${sl.strat === 'random' ? ' selected' : ''}>${en ? 'Random' : 'Случайная'}</option>
+           <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>${en ? 'Aggressor' : 'Агрессор'}</option>
+           <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>${en ? 'Cautious' : 'Осторожный'}</option>
+           <option value="uni"${sl.strat === 'uni' ? ' selected' : ''}>${en ? 'Balanced' : 'Универсал'}</option>
          </select>`
       : (sl.role === 'host'
-          ? '<span style="color:#4cb36b;font-weight:700;font-size:.78rem">готов ✓</span>'
+          ? `<span style="color:#4cb36b;font-weight:700;font-size:.78rem">${en ? 'ready ✓' : 'готов ✓'}</span>`
           : (sl.occupied
-              ? `<span style="color:${sl.ready ? '#4cb36b' : '#dfa12a'};font-weight:700;font-size:.78rem">${sl.ready ? 'готов ✓' : 'не готов'}</span>`
-              : '<span style="opacity:.6;font-size:.78rem">ожидание…</span>'));
+              ? `<span style="color:${sl.ready ? '#4cb36b' : '#dfa12a'};font-weight:700;font-size:.78rem">${sl.ready ? (en ? 'ready ✓' : 'готов ✓') : (en ? 'not ready' : 'не готов')}</span>`
+              : `<span style="opacity:.6;font-size:.78rem">${en ? 'waiting…' : 'ожидание…'}</span>`));
     return `<div class="n-slot">
       <i class="n-dot" style="background:var(--c${sl.color})"></i>
       ${roleSel}${colSel}${stratSel}
@@ -2688,24 +2702,32 @@ function renderNetLobby(serverSlots) {
   const startBtn = $('net-start');
 
   if (netIsHost) {
-    startBtn.textContent = 'Запустить игру';
+    startBtn.textContent = curLang === 'en' ? 'Start Game' : 'Запустить игру';
     startBtn.disabled = waiting > 0 || unready > 0;
     startBtn.style.background = '';
     startBtn.style.borderColor = '';
   } else {
     const isReady = !!meSlot?.ready;
-    startBtn.textContent = isReady ? 'Отменить готовность' : 'Готов';
+    startBtn.textContent = curLang === 'en'
+      ? (isReady ? 'Unready' : 'Ready')
+      : (isReady ? 'Отменить готовность' : 'Готов');
     startBtn.disabled = false;
     startBtn.style.background = isReady ? '#2f9a58' : '';
     startBtn.style.borderColor = isReady ? '#2f9a58' : '';
   }
 
   if (waiting > 0) {
-    $('net-status').textContent = `Ожидаем подключения игроков: ${waiting}. Код комнаты: ${displayCode(roomCode)}.`;
+    $('net-status').textContent = curLang === 'en'
+      ? `Waiting for players to join: ${waiting}. Room code: ${displayCode(roomCode)}.`
+      : `Ожидаем подключения игроков: ${waiting}. Код комнаты: ${displayCode(roomCode)}.`;
   } else if (unready > 0) {
-    $('net-status').textContent = `Все подключились! Ожидаем нажатия «Готов»: ${unready}.`;
+    $('net-status').textContent = curLang === 'en'
+      ? `Everyone joined! Waiting for Ready: ${unready}.`
+      : `Все подключились! Ожидаем нажатия «Готов»: ${unready}.`;
   } else {
-    $('net-status').textContent = netIsHost ? 'Все готовы — можно запускать игру!' : 'Все готовы! Ждём запуска хостом…';
+    $('net-status').textContent = curLang === 'en'
+      ? (netIsHost ? 'Everyone is ready — start the game!' : 'Everyone is ready! Waiting for host…')
+      : (netIsHost ? 'Все готовы — можно запускать игру!' : 'Все готовы! Ждём запуска хостом…');
   }
 }
 
@@ -2834,7 +2856,11 @@ function renderNetBoard(st) {
   }
   renderRelicBar();
   $('trn').textContent = turn;
-  $('ap').textContent = playerOut ? 'выбыли' : (st.activeOwner === st.you ? `${ap} (доход ${st.income})` : 'ход соперника');
+  $('ap').textContent = playerOut
+    ? (curLang === 'en' ? 'eliminated' : 'выбыли')
+    : (st.activeOwner === st.you
+        ? (curLang === 'en' ? `${ap} (income ${st.income})` : `${ap} (доход ${st.income})`)
+        : (curLang === 'en' ? "opponent's turn" : 'ход соперника'));
   $('end').disabled = over || st.activeOwner !== st.you || playerOut;
   const _netOrder = (Array.isArray(st.turnOrder) && st.turnOrder.length === PL) ? st.turnOrder : Array.from({ length: PL }, (_, k) => k + 1);
   $('sc').innerHTML = _netOrder.map(o => {
@@ -2845,10 +2871,14 @@ function renderNetBoard(st) {
     let relTxt = '';
     if (stratKey && st.rel && st.rel[o]) {
       const rv = typeof st.rel[o][st.you] === 'number' ? st.rel[o][st.you] : 0;
-      relTxt = ` · Отношение к вам: ${rv > 0 ? '+' + rv : rv}`;
+      relTxt = curLang === 'en'
+        ? ` · Relation to you: ${rv > 0 ? '+' + rv : rv}`
+        : ` · Отношение к вам: ${rv > 0 ? '+' + rv : rv}`;
     }
     const rCnt = countRelics(o);
-    const relicTxt = rCnt > 0 ? ` · Реликвий: ${rCnt}/${totalRelics}` : '';
+    const relicTxt = rCnt > 0
+      ? (curLang === 'en' ? ` · Relics: ${rCnt}/${totalRelics}` : ` · Реликвий: ${rCnt}/${totalRelics}`)
+      : '';
     const cls = 'sc-i' + strat + (!over && o === activeOwner && n > 0 ? ' cur' : '') + (n === 0 ? ' out' : '');
     return `<span class="${cls}" style="background-color:var(--p${o})" title="${NAMES[o]}: ${n}${stratTxt}${relTxt}${relicTxt}">${n}</span>`;
   }).join('');
@@ -3332,7 +3362,7 @@ function renderTutorial() {
   }
   renderRelicBar();
   $('trn').textContent = turn;
-  $('ap').textContent = `${ap} (доход ${apFor(1)})`;
+  $('ap').textContent = curLang === 'en' ? `${ap} (income ${apFor(1)})` : `${ap} (доход ${apFor(1)})`;
   $('end').disabled = true;
   $('sc').innerHTML = `<span class="sc-i cur" style="background-color:var(--p1)">${cnt(1)}</span><span class="sc-i pat-safe" style="background-color:var(--p2)">${cnt(2)}</span>`;
 }
@@ -3344,9 +3374,11 @@ function advanceTutorialStep(step) {
       $('ap-wrap').classList.remove('tut-res-glow');
       renderTutorialBoardOnly();
       playSfx('win');
-      $('tut-step').textContent = 'Обучение пройдено!';
-      $('tut-text').textContent = 'Вы освоили основные механики upkeep и испытали Таран в деле. Нажмите «Выйти», чтобы сыграть партию.';
-      $('msg').textContent = 'Все шаги выполнены.';
+      $('tut-step').textContent = curLang === 'en' ? 'Tutorial Complete!' : 'Обучение пройдено!';
+      $('tut-text').textContent = curLang === 'en'
+        ? 'You mastered the core mechanics of upkeep and tried out the Ram. Click "Exit" to play a match.'
+        : 'Вы освоили основные механики upkeep и испытали Таран в деле. Нажмите «Выйти», чтобы сыграть партию.';
+      $('msg').textContent = curLang === 'en' ? 'All steps completed.' : 'Все шаги выполнены.';
       return;
     }
     renderTutorial();
@@ -3391,7 +3423,7 @@ function startTutorial() {
   $('tut-exit').style.display = '';
   TUT_STEPS[0].setup();
   showScreen('game');
-  $('msg').textContent = 'Следуйте подсказкам обучения.';
+  $('msg').textContent = curLang === 'en' ? 'Follow the tutorial prompts.' : 'Следуйте подсказкам обучения.';
   renderTutorial();
 }
 
@@ -3487,7 +3519,7 @@ function renderTutorialBoardOnly() {
     c.b.disabled = !canEnc;
   }
   renderRelicBar();
-  $('ap').textContent = `${ap} (доход ${apFor(1)})`;
+  $('ap').textContent = curLang === 'en' ? `${ap} (income ${apFor(1)})` : `${ap} (доход ${apFor(1)})`;
   $('sc').innerHTML = `<span class="sc-i cur" style="background-color:var(--p1)">${cnt(1)}</span><span class="sc-i pat-safe" style="background-color:var(--p2)">${cnt(2)}</span>`;
 }
 
@@ -3802,13 +3834,19 @@ const I18N_UI = {
 const I18N_LABELS = {
   'Размер сетки': 'Grid Size',
   'Количество ботов': 'Bots',
+  'Количество игроков': 'Players',
   'Ваш цвет': 'Your Color',
+  'Показывать нотацию': 'Show Coordinates',
   'Показывать координаты': 'Show Coordinates',
   'Включить реликвии': 'Enable Relics',
+  'Показывать логи': 'Show Logs',
   'Журнал действий': 'Action Log',
   'Игроков': 'Players',
+  'Создание комнаты': 'Create Room',
   'Создать комнату': 'Create Room',
+  'Код для подключения': 'Room Code',
   'Присоединиться по коду': 'Join by Code',
+  'Введите код комнаты (например, 6SRX или UPK-6SRX), чтобы подключиться к игре.': 'Enter the room code (e.g., 6SRX or UPK-6SRX) to join the game.',
   'Пока нет ходов.': 'No moves yet.'
 };
 
@@ -3911,9 +3949,14 @@ function applyLang(lang) {
     mClose.title = lbl;
     mClose.setAttribute('aria-label', lbl);
   }
+  const tgLink = typeof document.querySelector === 'function' ? document.querySelector('.tg-link') : null;
+  if (tgLink) {
+    tgLink.title = curLang === 'en' ? 'Telegram channel @mansuswall' : 'Telegram-канал @mansuswall';
+    tgLink.setAttribute('aria-label', curLang === 'en' ? 'Telegram channel' : 'Telegram-канал');
+  }
 
   // Текстовые метки и заголовки в меню / лобби (ТОЛЬКО листовые элементы без вложенных input/#cols!)
-  document.querySelectorAll('label > span, label[for], h2, .opt > span:first-child, .log-head > span:first-child, .log-empty').forEach(el => {
+  document.querySelectorAll('label > span, label[for], h2, .opt > span:first-child, .log-head > span:first-child, .log-empty, .net-note, #net-code-lbl').forEach(el => {
     if ((el.children && el.children.length > 0) || el.id === 'cols') return;
     if (!el.dataset.ruText) el.dataset.ruText = el.textContent.trim();
     const ru = el.dataset.ruText;
@@ -3924,7 +3967,12 @@ function applyLang(lang) {
   const apWrap = document.getElementById('ap-wrap');
   if (apWrap) {
     const trnVal = document.getElementById('trn')?.textContent || '1';
-    const apVal = document.getElementById('ap')?.textContent || '4';
+    let apVal = document.getElementById('ap')?.textContent || '4';
+    if (curLang === 'en') {
+      apVal = apVal.replace(/\(доход\s+(\d+)\)/, '(income $1)').replace('ход соперника', "opponent's turn").replace('выбыли (наблюдение)', 'eliminated (spectating)').replace('выбыли', 'eliminated');
+    } else {
+      apVal = apVal.replace(/\(income\s+(\d+)\)/, '(доход $1)').replace("opponent's turn", 'ход соперника').replace('eliminated (spectating)', 'выбыли (наблюдение)').replace('eliminated', 'выбыли');
+    }
     apWrap.innerHTML = curLang === 'en'
       ? `Turn <span id="trn">${trnVal}</span> · AP: <span id="ap">${apVal}</span>`
       : `Ход <span id="trn">${trnVal}</span> · Ресурсы: <span id="ap">${apVal}</span>`;
