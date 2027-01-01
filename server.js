@@ -838,6 +838,7 @@ class UpkeepRoom {
         ).map(({ t, who, text }) => ({ t, who, text })),
         over: this.over,
         winner: this.winner,
+        ackSeq: conn._lastAckSeq || 0,
         scoreHistoryReset: (conn._sentMatchId !== this.matchId) || (conn._sentScores > this.scoreHistory.length),
         scoreHistoryDelta: ((conn._sentMatchId !== this.matchId) || (conn._sentScores > this.scoreHistory.length))
           ? this.scoreHistory
@@ -1007,6 +1008,9 @@ class UpkeepRoom {
 
     if (msg.type === 'act' && this.started && !this.over && you === this.activeOwner) {
       if (!Number.isInteger(msg.cell)) return;
+      if (Number.isInteger(msg.seq) && msg.seq > (conn._lastAckSeq || 0)) {
+        conn._lastAckSeq = msg.seq;
+      }
       const center = msg.cell;
       if (center < 0 || center >= this.g.length) return;
       const mult = [1, 5, 10, 30].includes(msg.mult) ? msg.mult : 1;
@@ -1055,7 +1059,10 @@ class UpkeepRoom {
           if (r === 'strip' || r === 'enclose' || r === 'take') encCache = Shared.buildEnclosedCache(this.g, this.N, you);
         }
       }
-      if (!didAny) return;
+      if (!didAny) {
+        if (Number.isInteger(msg.seq)) this.broadcastState();
+        return;
+      }
       this.lastIdx = lastChanged;
       this.broadcastState();
       if (!this.over && ![...this.g.keys()].some(j => this.canAct(j, you) && this.cost(j, you) <= this.ap)) {

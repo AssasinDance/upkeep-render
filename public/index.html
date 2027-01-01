@@ -550,10 +550,8 @@ button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
 :root[data-theme="dark"] .chk input[type="checkbox"]{background:#2a2a28;border-color:#555550;box-shadow:none}
 :root[data-theme="dark"] .chk input[type="checkbox"]:checked{background:#1c1c1a;border-color:#8a8a84}
 :root[data-theme="dark"] .chk input[type="checkbox"]:hover{border-color:var(--fg)}
-.sw{width:34px;height:34px;border-radius:8px;border:3px solid transparent;margin:0;cursor:pointer;padding:0;transition:box-shadow .12s ease,border-color .12s ease}
-.sw.sel{border-color:#fff;box-shadow:0 0 0 2px rgba(28,28,26,.22),0 2px 6px rgba(0,0,0,.14)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sw.sel{border-color:var(--fg);box-shadow:none}}
-:root[data-theme="dark"] .sw.sel{border-color:var(--fg);box-shadow:none}
+.sw{width:34px;height:34px;border-radius:8px;border:3px solid transparent;margin:0;cursor:pointer;padding:0}
+.sw.sel{border-color:var(--fg)}
 #cols{display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:6px;width:154px;flex:none;min-height:74px}
 select{font-size:1rem;padding:8px 10px;border-radius:8px;border:1px solid var(--fg);background:var(--bg);color:var(--fg)}
 select:disabled{opacity:.42;cursor:default}
@@ -1077,8 +1075,8 @@ function recordScores() {
 
 /* Открывает модальное окно итогов с SVG-графиком счёта всех игроков */
 function showEndModal(titleText, subText) {
-  $('m-title').textContent = curLang === 'en' ? translateMsg(titleText) : titleText;
-  $('m-sub').textContent = curLang === 'en' ? translateMsg(subText) : subText;
+  $('m-title').textContent = curLang === 'en' ? trCommonMsg(titleText) : titleText;
+  $('m-sub').textContent = curLang === 'en' ? trCommonMsg(subText) : subText;
 
   const W = 400, H = 190, padL = 32, padR = 14, padT = 14, padB = 24;
   const pw = W - padL - padR, ph = H - padT - padB;
@@ -1170,7 +1168,9 @@ function renderRelicBar() {
     const owner = cell ? cell.o : 0;
     const isOwn = myOwner > 0 && owner === myOwner;
     const ownerName = owner > 0 && NAMES[owner] ? NAMES[owner].toLowerCase() : '';
-    const status = isOwn ? 'у вас' : owner > 0 ? `у ${ownerName}` : 'свободна';
+    const status = curLang === 'en'
+      ? (isOwn ? 'owned' : owner > 0 ? `by ${ownerName}` : 'unclaimed')
+      : (isOwn ? 'у вас' : owner > 0 ? `у ${ownerName}` : 'свободна');
     const title = `${rk.name} (${status}): ${rk.desc}`;
     return `<div class="rb-i${isOwn ? ' own' : ''}" data-rk="${key}" title="${title}">${rk.sym}</div>`;
   }).join('');
@@ -1205,11 +1205,11 @@ function renderLog() {
   $('logc').textContent = totalLogs;
   const el = $('log');
   if (!logs.length) {
-    el.innerHTML = '<div class="log-empty">Пока нет ходов.</div>';
+    el.innerHTML = `<div class="log-empty">${curLang === 'en' ? 'No moves yet.' : 'Пока нет ходов.'}</div>`;
     return;
   }
   el.innerHTML = logs.map(e =>
-    `<div class="log-item"><span class="t">Х${e.t}</span>${e.who ? `<i style="background:var(--p${e.who})"></i>` : ''}<span>${e.text}</span></div>`
+    `<div class="log-item"><span class="t">${curLang === 'en' ? 'T' : 'Х'}${e.t}</span>${e.who ? `<i style="background:var(--p${e.who})"></i>` : ''}<span>${e.text}</span></div>`
   ).join('');
 }
 
@@ -1741,10 +1741,10 @@ function start() {
   // Краткое описание правил под сеткой убрано по запросу.
 
   if (activeOwner === 1) {
-    $('msg').textContent = 'Ваш ход.';
+    $('msg').textContent = curLang === 'en' ? 'Your turn.' : 'Ваш ход.';
     render();
   } else {
-    $('msg').textContent = `Первым ходит: ${NAMES[activeOwner]}…`;
+    $('msg').textContent = curLang === 'en' ? `First turn: ${NAMES[activeOwner]}…` : `Первым ходит: ${NAMES[activeOwner]}…`;
     render();
     runLocalBotsUntilPlayer(gid);
   }
@@ -2131,7 +2131,7 @@ function act(i) {
     if (![...g.keys()].some(j => canAct(j, 1) && cost(j, 1) <= ap)) {
       stopHold();
       const id = gid, tTurn = turn;
-      $('msg').textContent = 'Ресурсы закончились — ход переходит сопернику…';
+      $('msg').textContent = curLang === 'en' ? 'Out of AP — passing turn…' : 'Ресурсы закончились — ход переходит сопернику…';
       setTimeout(() => {
         if (id === gid && turn === tTurn && activeOwner === 1 && !over && !busy && !playerOut) endTurn();
       }, 250);
@@ -2318,16 +2318,16 @@ function runLocalBotsUntilPlayer(id) {
       busy = false;
       let note = '';
       if (!g.some(t => t.base && t.o === 1)) {
-        note = ' У вас не осталось баз — доход только с территории и ♣.';
+        note = curLang === 'en' ? ' No bases left — income from tiles and ♣ only.' : ' У вас не осталось баз — доход только с территории и ♣.';
       } else if (!g.some(t => t.base && t.home === 1 && t.o === 1)) {
-        note = ' Ваша стартовая база потеряна.';
+        note = curLang === 'en' ? ' Your starting base was lost.' : ' Ваша стартовая база потеряна.';
       }
-      $('msg').textContent = 'Ваш ход.' + note;
+      $('msg').textContent = (curLang === 'en' ? 'Your turn.' : 'Ваш ход.') + note;
       render();
       return;
     }
     busy = true;
-    $('msg').textContent = `Ход: ${NAMES[who]}…`;
+    $('msg').textContent = curLang === 'en' ? `Turn: ${NAMES[who]}…` : `Ход: ${NAMES[who]}…`;
     render();
     aiTurn(who, () => {
       if (id !== gid || over) return;
@@ -2410,7 +2410,7 @@ $('spd').onclick = () => {
     return;
   }
   spdIdx = (spdIdx + 1) % SPEEDS.length;
-  $('spd').textContent = 'Скорость: ' + SPEEDS[spdIdx].label;
+  $('spd').textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
 };
 $('tolobby').onclick = () => {
   if (netMode && netIsHost && netWs && netWs.readyState === 1) {
@@ -2492,12 +2492,12 @@ $('net-join-back').onclick = () => showScreen('menu-net');
 $('n-pl').onchange = buildNetSlots;
 $('copy-code').onclick = () => {
   if (navigator.clipboard) navigator.clipboard.writeText(displayCode(roomCode)).catch(() => {});
-  $('copy-code').textContent = 'Скопировано!';
-  setTimeout(() => { $('copy-code').textContent = 'Копировать'; }, 1200);
+  $('copy-code').textContent = curLang === 'en' ? 'Copied!' : 'Скопировано!';
+  setTimeout(() => { $('copy-code').textContent = curLang === 'en' ? 'Copy' : 'Копировать'; }, 1200);
 };
 $('join-go').onclick = () => {
   const val = normalizeCode($('join-code').value);
-  if (!val) { $('join-msg').textContent = 'Введите код комнаты.'; return; }
+  if (!val) { $('join-msg').textContent = curLang === 'en' ? 'Enter the room code.' : 'Введите код комнаты.'; return; }
   if (roomCode && val === roomCode) {
     $('join-msg').textContent = 'Вы уже в этой комнате — используйте экран создания.';
   } else {
@@ -2768,16 +2768,20 @@ function applyServerState(st) {
   netIsHost = !!st.isHost;
   if (typeof st.spdIdx === 'number') {
     spdIdx = st.spdIdx;
-    $('spd').textContent = 'Скорость: ' + SPEEDS[spdIdx].label;
+    $('spd').textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
   }
   // В сетевой игре скрываем «Новая игра» и «В меню», показываем «В лобби»
   $('new').style.display = 'none';
   $('tomenu').style.display = 'none';
   $('tolobby').style.display = '';
   $('tolobby').disabled = !netIsHost;
-  $('tolobby').title = netIsHost ? 'Вернуть всех игроков в лобби комнаты' : 'Только хост может вернуть комнату в лобби';
+  $('tolobby').title = curLang === 'en'
+    ? (netIsHost ? 'Return all players to the room lobby' : 'Only the host can return the room to lobby')
+    : (netIsHost ? 'Вернуть всех игроков в лобби комнаты' : 'Только хост может вернуть комнату в лобби');
   $('spd').disabled = !netIsHost;
-  $('spd').title = netIsHost ? 'Скорость хода ботов' : 'Скорость ботов настраивает только хост';
+  $('spd').title = curLang === 'en'
+    ? (netIsHost ? 'Bot turn speed' : 'Only the host can change bot speed')
+    : (netIsHost ? 'Скорость хода ботов' : 'Скорость ботов настраивает только хост');
   ap = st.ap;
   over = st.over;
   busy = st.activeOwner !== st.you;
@@ -2805,17 +2809,21 @@ function applyServerState(st) {
   _lastNetIncome = typeof st.income === 'number' ? st.income : _lastNetIncome;
   // Поддерживаем как полный снимок (cells), так и дельта-обновление (cellDeltas)
   if (Array.isArray(st.cells)) {
-    _optPending.clear();
+    _optQueue = [];
     g = st.cells.map(c => c.fog ? { o: 0, base: false, def: 0, fog: true } : c);
   } else if (Array.isArray(st.cellDeltas) && g.length === N * N) {
-    const updated = new Set(st.cellDeltas.map(d => d[0]));
-    // Откатываем только те оптимистично изменённые клетки, которые сервер не подтвердил в дельте
-    for (const [idx, prevCell] of _optPending.entries()) {
-      if (!updated.has(idx)) g[idx] = prevCell;
-    }
-    _optPending.clear();
     for (const [idx, c] of st.cellDeltas) {
       g[idx] = c.fog ? { o: 0, base: false, def: 0, fog: true } : c;
+    }
+    const ack = typeof st.ackSeq === 'number' ? st.ackSeq : 0;
+    if (st.activeOwner === st.you && !st.over && !playerOut && _optQueue.length) {
+      // Отбрасываем подтверждённые сервером действия, а оставшиеся в полёте тихо переигрываем поверх ответа — цифры не скачут!
+      _optQueue = _optQueue.filter(q => q.seq > ack);
+      for (const q of _optQueue) {
+        applyOptimisticNetAction(q.cell, q.mult, st.you, true);
+      }
+    } else {
+      _optQueue = [];
     }
   }
 
@@ -2827,7 +2835,7 @@ function applyServerState(st) {
     showScreen('game');
   }
   renderLog();
-  $('msg').textContent = st.msg || '';
+  $('msg').textContent = curLang === 'en' ? trCommonMsg(st.msg || '') : (st.msg || '');
   renderNetBoard(st);
   if (st.over && $('end-modal').style.display === 'none') {
     $('m-new').style.display = 'none';
@@ -2898,15 +2906,17 @@ function renderNetBoard(st) {
 }
 
 // Перехватываем клики и завершение хода в сетевом режиме
-let _optPending = new Map();
+let _optQueue = [];
+let _optSeq = 0;
 let _lastNetIncome = 0;
 
-function paintSingleNetCell(i, you) {
+function paintSingleNetCell(i, you, encSet = null) {
   const t = g[i], c = cells[i];
   if (!t || !c || t.fog) return;
   const actionable = !over && activeOwner === you && !playerOut && canAct(i, you) && cost(i, you) <= ap;
+  const encCls = encSet ? encEdgeClasses(i, encSet) : '';
   c.b.className = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '')
-    + (actionable ? ' act' : '') + (actionable && t.o !== you ? ' can' : '')
+    + (actionable ? ' act' : '') + encCls + (actionable && t.o !== you ? ' can' : '')
     + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (i === lastIdx ? ' last' : '');
   const pendingBase = t.o > 0 && isPendingBase(i, t.o);
   c.m.textContent = t.base ? (t.o === you ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
@@ -2915,10 +2925,81 @@ function paintSingleNetCell(i, you) {
   c.b.disabled = over || activeOwner !== you || playerOut || (!!t.wall && !actionable);
 }
 
-function paintNetCellAndNeighbors(i, you) {
-  paintSingleNetCell(i, you);
-  const nbs = neighbors(i);
-  for (let k = 0; k < nbs.length; k++) paintSingleNetCell(nbs[k], you);
+function applyOptimisticNetAction(i, mult, you, isReplay = false) {
+  const t = g[i];
+  if (!t || t.fog) return false;
+  const steps = Math.max(1, mult | 0);
+  let sfx = '', changed = false, enclosedComp = null;
+
+  for (let s = 0; s < steps; s++) {
+    if (!canAct(i, you)) break;
+    const mc = cost(i, you);
+    if (mc > ap) break;
+
+    // 1) Мгновенный захват замкнутого контура (без ожидания сервера; туман войны раскроет сервер)
+    if (t.o !== you && !t.wall) {
+      const comp = getEnclosedComponentAt(i, you);
+      if (comp.length) {
+        for (const ci of comp) {
+          if (g[ci] && !g[ci].fog) { g[ci].o = you; g[ci].def = 0; }
+        }
+        ap -= mc;
+        lastIdx = i;
+        enclosedComp = comp;
+        sfx = 'alchemy';
+        changed = true;
+        break;
+      }
+    }
+
+    const isTake  = t.o === 0 && !t.wall;
+    const isFort  = t.o === you && !(t.tree && hasRelic(you, 'flask')) && !(t.tree && t.def >= 9);
+    const isDef   = t.o !== 0 && t.o !== you && t.def > 0 && !hasRelic(you, 'ram');
+    const isStrip = t.o !== 0 && t.o !== you && t.def === 0 && !t.wall;
+    if (!isTake && !isFort && !isDef && !isStrip) break;
+
+    ap -= mc;
+    lastIdx = i;
+    changed = true;
+    if (isTake) {
+      t.o = you;
+      if (!sfx) sfx = t.relic ? 'relic' : 'take';
+      break;
+    } else if (isFort) {
+      if (t.base && t.lvl < MAXL) { t.lvl++; t.def++; if (!sfx) sfx = 'up'; }
+      else { t.def++; if (!sfx) sfx = 'fort'; }
+    } else if (isDef) {
+      t.def--;
+      if (!sfx) sfx = 'def';
+    } else if (isStrip) {
+      t.o = 0; t.def = 0;
+      if (!sfx) sfx = 'strip';
+      break;
+    }
+  }
+
+  if (changed && !isReplay) {
+    if (sfx) playSfx(sfx);
+    if (enclosedComp) {
+      shakeGrid();
+      spawnPop(i, curLang === 'en' ? 'Contour!' : 'Контур!', '#7cffc8');
+    }
+    pulseCell(i);
+    // Пересчитываем подсветку контуров и плавно обновляем затронутые клетки (без раскрытия тумана войны)
+    const encSet = (!over && activeOwner === you && !playerOut) ? new Set(findEnclosedCells(you, -1)) : new Set();
+    if (enclosedComp) {
+      for (let k = 0; k < g.length; k++) paintSingleNetCell(k, you, encSet);
+    } else {
+      paintSingleNetCell(i, you, encSet);
+      const nbs = neighbors(i);
+      for (let k = 0; k < nbs.length; k++) paintSingleNetCell(nbs[k], you, encSet);
+      // Если захват/снятие могло замкнуть новый контур — обновляем и его бирюзовую рамку сразу
+      if (encSet.size > 0) for (const ei of encSet) paintSingleNetCell(ei, you, encSet);
+    }
+    const inc = _lastNetIncome || apFor(you);
+    $('ap').textContent = curLang === 'en' ? `${ap} (income ${inc})` : `${ap} (доход ${inc})`;
+  }
+  return changed;
 }
 
 let _origAct = act;
@@ -2936,51 +3017,14 @@ act = function(i) {
     }
     if (!canAct(i, netYou) || cost(i, netYou) > ap) return null;
 
-    // Отправляем легитимный ход на сервер
-    netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult }));
+    // Отправляем легитимный ход на сервер с порядковым номером seq
+    const seq = ++_optSeq;
+    netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult, seq }));
 
-    // Оптимистичное обновление для мгновенного отклика (с поддержкой ×1/×5/×10/×30)
+    // Оптимистичное обновление для мгновенного отклика (с сохранением в очередь для защиты от «скачков»)
     if (clickMode === 'classic') {
-      const steps = Math.max(1, actionMult | 0);
-      let sfx = '', changed = false;
-      for (let s = 0; s < steps; s++) {
-        if (!canAct(i, netYou)) break;
-        const mc = cost(i, netYou);
-        if (mc > ap) break;
-        // Пропускаем локальную симуляцию только для сложных каскадов (колба, таран, контур, превращение дерева в базу)
-        const isTake  = t.o === 0 && !t.wall && !isCellInEnclosed(i, netYou);
-        const isFort  = t.o === netYou && !(t.tree && hasRelic(netYou, 'flask')) && !(t.tree && t.def >= 9);
-        const isDef   = t.o !== 0 && t.o !== netYou && t.def > 0 && !hasRelic(netYou, 'ram');
-        const isStrip = t.o !== 0 && t.o !== netYou && t.def === 0 && !t.wall && !isCellInEnclosed(i, netYou);
-        if (!isTake && !isFort && !isDef && !isStrip) break;
-
-        if (!_optPending.has(i)) _optPending.set(i, { ...t });
-        ap -= mc;
-        lastIdx = i;
-        changed = true;
-        if (isTake) {
-          t.o = netYou;
-          if (!sfx) sfx = t.relic ? 'relic' : 'take';
-          break;
-        } else if (isFort) {
-          if (t.base && t.lvl < MAXL) { t.lvl++; t.def++; if (!sfx) sfx = 'up'; }
-          else { t.def++; if (!sfx) sfx = 'fort'; }
-        } else if (isDef) {
-          t.def--;
-          if (!sfx) sfx = 'def';
-        } else if (isStrip) {
-          t.o = 0; t.def = 0;
-          if (!sfx) sfx = 'strip';
-          break;
-        }
-      }
-      if (changed) {
-        if (sfx) playSfx(sfx);
-        pulseCell(i);
-        paintNetCellAndNeighbors(i, netYou);
-        const inc = _lastNetIncome || apFor(netYou);
-        $('ap').textContent = curLang === 'en' ? `${ap} (income ${inc})` : `${ap} (доход ${inc})`;
-      }
+      const didOpt = applyOptimisticNetAction(i, actionMult, netYou, false);
+      if (didOpt) _optQueue.push({ seq, cell: i, mult: actionMult });
     }
     return null;
   }
@@ -3021,8 +3065,8 @@ $('n-pl').onchange = () => {
 };
 $('join-go').onclick = () => {
   const val = $('join-code').value.trim().toUpperCase();
-  if (!val) { $('join-msg').textContent = 'Введите код комнаты.'; return; }
-  $('join-msg').textContent = 'Подключение…';
+  if (!val) { $('join-msg').textContent = curLang === 'en' ? 'Enter the room code.' : 'Введите код комнаты.'; return; }
+  $('join-msg').textContent = curLang === 'en' ? 'Connecting…' : 'Подключение…';
   connectNetRoom(val, null, 'join');
 };
 $('net-start').onclick = () => {
@@ -3074,7 +3118,9 @@ function syncToolButtons() {
     b.classList.toggle('active', b.dataset.mode === clickMode);
     if (b.dataset.mode === 'rect') {
       b.disabled = tutActive;
-      b.title = tutActive ? 'Режим выделения области недоступен в обучении' : 'Выбор области: первый угол → второй угол';
+      b.title = curLang === 'en'
+        ? (tutActive ? 'Area select mode is unavailable in tutorial' : 'Area select: first corner → second corner')
+        : (tutActive ? 'Режим выделения области недоступен в обучении' : 'Выбор области: первый угол → второй угол');
     }
   });
 }
@@ -3398,12 +3444,12 @@ function advanceTutorialStep(step) {
   };
 
   if (step.botMoves) {
-    $('msg').textContent = 'Ход: красный…';
+    $('msg').textContent = curLang === 'en' ? 'Turn: Red…' : 'Ход: красный…';
     playScriptedBot(step.botMoves(), () => {
       turn++;
       window.UpkeepShared.promotePendingBases(g, N, 1, (i, w) => isBaseSurrounded(i, w));
       ap = apFor(1);
-      $('msg').textContent = 'Ваш ход.';
+      $('msg').textContent = curLang === 'en' ? 'Your turn.' : 'Ваш ход.';
       finishAdvance();
     });
   } else {
@@ -3483,7 +3529,7 @@ function handleTutorialClick(i) {
     }
   }
   if (!step || step.clickAp || i !== step.target()) return null;
-  if (!canAct(i, 1)) { $('msg').textContent = 'Это действие сейчас недоступно.'; return null; }
+  if (!canAct(i, 1)) { $('msg').textContent = curLang === 'en' ? 'This action is currently unavailable.' : 'Это действие сейчас недоступно.'; return null; }
   const firstCost = cost(i, 1);
   if (firstCost > ap) { $('msg').textContent = curLang === 'en' ? 'Not enough AP.' : 'Недостаточно ресурсов.'; return null; }
 
@@ -3621,7 +3667,7 @@ act = function(i) {
     if (rectStart === -1) {
       rectStart = i; rectHover = i;
       renderRectPreview();
-      $('msg').textContent = 'Выберите вторую клетку области.';
+      $('msg').textContent = curLang === 'en' ? 'Select the second corner of the area.' : 'Выберите вторую клетку области.';
       return null;
     }
     const a = rectStart, b = i;
@@ -3937,6 +3983,12 @@ function trCommonMsg(txt) {
     .replace(/Вы выбыли: у вас не осталось клеток\. Боты играют дальше до победы одного из них\./, 'You were eliminated: no tiles left. Bots continue playing.')
     .replace(/Ресурс захвачен! \+1 в каждый следующий ход, пока клетка ваша\./, 'Sawmill claimed! +1 AP each turn while owned.')
     .replace(/База захвачена! Её доход добавится со следующего хода\./, 'Base claimed! Its income starts next turn.')
+    .replace(/Кирка освободила преграду \(0 Р\)\./, 'Pickaxe cleared the wall (0 AP).')
+    .replace(/Колба сработала! Лесопилка превращена в базу I уровня\./, 'Flask triggered! Sawmill turned into Base I.')
+    .replace(/База освобождена, её уровень снижен до ([IVX]+)\. Захватите её за 1\./, 'Base cleared, level lowered to $1. Claim it for 1 AP.')
+    .replace(/Отрезано и освобождено клеток: (\d+)\./, 'Disconnected & cleared tiles: $1.')
+    .replace(/Реликвия «(.+?)» захвачена! \((.+?)\)/, 'Relic "$1" claimed! ($2)')
+    .replace(/База ([A-Z0-9]+) разделена: на ([A-Z0-9]+) построена база I \(уровень V и защита сохранены\)\./, 'Base $1 split: Base I built at $2 (Lv. V and defense kept).')
     .replace(/^Победа! Вся сетка ваша\.$/, 'Victory! The entire board is yours.')
     .replace(/^Победа!$/, 'Victory!')
     .replace(/^Игра окончена$/, 'Game Over')
@@ -3979,6 +4031,11 @@ function applyLang(lang) {
     tgLink.title = curLang === 'en' ? 'Telegram channel @mansuswall' : 'Telegram-канал @mansuswall';
     tgLink.setAttribute('aria-label', curLang === 'en' ? 'Telegram channel' : 'Telegram-канал');
   }
+  const zOut = document.getElementById('zoom-out'), zIn = document.getElementById('zoom-in');
+  if (zOut) zOut.title = curLang === 'en' ? 'Zoom out' : 'Отдалить';
+  if (zIn) zIn.title = curLang === 'en' ? 'Zoom in' : 'Приблизить';
+  const classicBtn = typeof document.querySelector === 'function' ? document.querySelector('#mode-bar .mode-btn[data-mode="classic"]') : null;
+  if (classicBtn) classicBtn.title = curLang === 'en' ? 'Classic single-tile click' : 'Классический клик по одной клетке';
 
   // Текстовые метки и заголовки в меню / лобби (ТОЛЬКО листовые элементы без вложенных input/#cols!)
   document.querySelectorAll('label > span, label[for], h2, .opt > span:first-child, .log-head > span:first-child, .log-empty, .net-note, #net-code-lbl').forEach(el => {
