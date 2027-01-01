@@ -1008,8 +1008,8 @@ class UpkeepRoom {
 
     if (msg.type === 'act' && this.started && !this.over && you === this.activeOwner) {
       if (!Number.isInteger(msg.cell)) return;
-      if (Number.isInteger(msg.seq) && msg.seq > (conn._lastAckSeq || 0)) {
-        conn._lastAckSeq = msg.seq;
+      if (Number.isInteger(msg.seq) && msg.seq > (sender._lastAckSeq || 0)) {
+        sender._lastAckSeq = msg.seq;
       }
       const center = msg.cell;
       if (center < 0 || center >= this.g.length) return;

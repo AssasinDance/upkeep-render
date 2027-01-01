@@ -2406,7 +2406,11 @@ buildCols();
 $('bt').onchange = buildCols;
 $('spd').onclick = () => {
   if (netMode) {
-    if (netIsHost && netWs && netWs.readyState === 1) netWs.send(JSON.stringify({ type: 'set_speed' }));
+    if (netIsHost && netWs && netWs.readyState === 1) {
+      spdIdx = (spdIdx + 1) % SPEEDS.length;
+      $('spd').textContent = (curLang === 'en' ? 'Speed: ' : 'Скорость: ') + SPEEDS[spdIdx].label;
+      netWs.send(JSON.stringify({ type: 'set_speed' }));
+    }
     return;
   }
   spdIdx = (spdIdx + 1) % SPEEDS.length;
