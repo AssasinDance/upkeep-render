@@ -729,8 +729,8 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
     </div>
     <div id="zoom-bar" aria-label="Масштаб сетки">
       <div style="display:inline-flex;align-items:center;gap:6px;margin-right:auto">
-        <button class="b" id="snd-btn" title="Выключить звук" aria-label="Выключить звук" aria-pressed="false" style="font-size:.95rem">🔊</button>
-        <input type="range" id="snd-vol" min="0" max="100" step="5" value="100" title="Громкость эффектов" aria-label="Громкость эффектов" style="width:68px;accent-color:#4cb36b;cursor:pointer">
+        <button class="b" id="snd-btn" title="Выключить звук" aria-label="Выключить звук" aria-pressed="false"></button>
+        <input type="range" id="snd-vol" min="0" max="100" step="5" value="100" title="Громкость эффектов" aria-label="Громкость эффектов" style="width:68px;accent-color:var(--fg);cursor:pointer;opacity:.8">
       </div>
       <button class="b" id="zoom-out" title="Отдалить">−</button>
       <span id="zoom-lvl">100%</span>
@@ -1059,7 +1059,9 @@ function syncSoundBtn() {
   const en = typeof curLang !== 'undefined' && curLang === 'en';
   if (btn) {
     const off = soundMuted || soundVol <= 0;
-    btn.textContent = off ? '🔇' : '🔊';
+    btn.innerHTML = off
+      ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
     const lbl = en ? (off ? 'Unmute sound' : 'Mute sound') : (off ? 'Включить звук' : 'Выключить звук');
     btn.title = lbl;
     if (btn.setAttribute) {
