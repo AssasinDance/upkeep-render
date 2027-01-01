@@ -255,7 +255,7 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8'%3E%3Cpath d='M-2,6 l4,4 M0,0 l8,8 M6,-2 l4,4' stroke='rgba(128,128,120,0.48)' stroke-width='2'/%3E%3C/svg%3E");background-size:8px 8px;background-repeat:repeat;background-color:var(--bg);
 }
 .map-edge-inner{
-  position:absolute;inset:4px;border-radius:var(--rad,6px);background:var(--bg);
+  position:absolute;inset:4px;border-radius:0;background:var(--bg);
 }
 /* Вертикальная колонка с 5 иконками реликвий справа от сетки */
 #relic-bar{display:flex;flex-direction:column;gap:7px;flex:none;padding-top:2px}
@@ -339,12 +339,17 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
 /* Кнопка-клетка игрового поля */
 .c{
   position:relative;z-index:1;aspect-ratio:1;min-width:0;min-height:0;overflow:hidden;border-radius:var(--rad,6px);
-  background:var(--cell);border:0;font-size:var(--fs,1.2rem);
+  background:var(--cell);background-clip:padding-box;border:0;outline:0;font-size:var(--fs,1.2rem);
   cursor:default;color:#fff;padding:0;
   display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1;
   user-select:none;-webkit-user-select:none;touch-action:manipulation;
   transition:background .18s ease,color .18s ease,transform .1s ease,box-shadow .18s ease;
 }
+/* У клеток вплотную к краю сетки углы, примыкающие к границе, остаются прямыми */
+.c[data-et]{border-top-left-radius:0;border-top-right-radius:0}
+.c[data-eb]{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.c[data-el]{border-top-left-radius:0;border-bottom-left-radius:0}
+.c[data-er]{border-top-right-radius:0;border-bottom-right-radius:0}
 .m{display:block;line-height:1}
 .lv{font-size:var(--lfs,.6rem);font-weight:700;margin-top:1px;display:none}
 .c.is-base .lv{display:block}
@@ -1513,6 +1518,10 @@ function buildGrid() {
       });
       b.append(m, lv, d, ...rc);
       b.dataset.i = String(i);
+      if (r === 0) b.dataset.et = '1';
+      if (r === N - 1) b.dataset.eb = '1';
+      if (c === 0) b.dataset.el = '1';
+      if (c === N - 1) b.dataset.er = '1';
       b.tabIndex = i === 0 ? 0 : -1;
       frag.appendChild(b);
       cells.push({ b, m, lv, d, rc });
@@ -3960,7 +3969,7 @@ function applyGridZoom() {
   const minY = Math.min(0, vh - gh * gridZoom);
   panX = Math.max(minX, Math.min(0, panX));
   panY = Math.max(minY, Math.min(0, panY));
-  gz.style.transform = `translate(${panX}px, ${panY}px) scale(${gridZoom})`;
+  gz.style.transform = `translate(${Math.round(panX)}px, ${Math.round(panY)}px) scale(${gridZoom})`;
   // Сдвигаем оси координат в обратную сторону, чтобы нотация всегда оставалась у краёв
   gz.style.setProperty('--pan-ux', `${-panX / gridZoom}px`);
   gz.style.setProperty('--pan-uy', `${-panY / gridZoom}px`);
@@ -4021,7 +4030,7 @@ const _vpEl = $('grid-viewport');
 _vpEl.addEventListener('wheel', e => {
   e.preventDefault();
   const rect = _vpEl.getBoundingClientRect();
-  setGridZoom(gridZoom + (e.deltaY < 0 ? 0.2 : -0.2), e.clientX - rect.left, e.clientY - rect.top);
+  setGridZoom(gridZoom + (e.deltaY < 0 ? 0.25 : -0.25), e.clientX - rect.left, e.clientY - rect.top);
 }, { passive: false });
 
 // Перетаскивание обзора в любом месте сетки при приближении (работает и мышью, и пальцем)
