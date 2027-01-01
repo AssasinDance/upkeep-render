@@ -484,7 +484,7 @@ button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
 .tg-link{
   display:flex;align-items:center;justify-content:center;
   margin:14px auto 0;width:36px;height:36px;border-radius:50%;
-  color:#fff;opacity:.78;text-decoration:none;
+  color:var(--fg);opacity:.78;text-decoration:none;
   transition:opacity .15s ease,transform .15s ease;
 }
 .tg-link:hover{opacity:1;transform:scale(1.1)}
@@ -520,10 +520,11 @@ button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
   appearance:none;-webkit-appearance:none;
   width:22px;height:22px;margin:0;flex:none;cursor:pointer;
   border-radius:6px;
-  background:#2a2a28;
-  border:1.5px solid #555550;
+  background:#fff;
+  border:1.5px solid #a8a8a2;
+  box-shadow:0 1px 2px rgba(0,0,0,.06);
   display:grid;place-content:center;
-  transition:background .15s ease,border-color .15s ease;
+  transition:background .15s ease,border-color .15s ease,box-shadow .15s ease;
 }
 .chk input[type="checkbox"]::before{
   content:"";width:10px;height:6px;
@@ -532,17 +533,27 @@ button.big:hover:not(:disabled){background:var(--c1);opacity:.92}
   transition:transform .12s ease-out;
 }
 .chk input[type="checkbox"]:checked{
-  background:#1c1c1a;
-  border-color:#8a8a84;
+  background:#3b82f6;
+  border-color:#3b82f6;
 }
 .chk input[type="checkbox"]:checked::before{
   transform:translateY(-1px) rotate(-45deg) scale(1);
 }
 .chk input[type="checkbox"]:hover{
-  border-color:var(--fg);
+  border-color:#5a5a54;
 }
-.sw{width:34px;height:34px;border-radius:8px;border:3px solid transparent;margin:0;cursor:pointer;padding:0}
-.sw.sel{border-color:var(--fg)}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .chk input[type="checkbox"]{background:#2a2a28;border-color:#555550;box-shadow:none}
+  :root:not([data-theme="light"]) .chk input[type="checkbox"]:checked{background:#1c1c1a;border-color:#8a8a84}
+  :root:not([data-theme="light"]) .chk input[type="checkbox"]:hover{border-color:var(--fg)}
+}
+:root[data-theme="dark"] .chk input[type="checkbox"]{background:#2a2a28;border-color:#555550;box-shadow:none}
+:root[data-theme="dark"] .chk input[type="checkbox"]:checked{background:#1c1c1a;border-color:#8a8a84}
+:root[data-theme="dark"] .chk input[type="checkbox"]:hover{border-color:var(--fg)}
+.sw{width:34px;height:34px;border-radius:8px;border:3px solid transparent;margin:0;cursor:pointer;padding:0;transition:box-shadow .12s ease,border-color .12s ease}
+.sw.sel{border-color:#fff;box-shadow:0 0 0 2px rgba(28,28,26,.22),0 2px 6px rgba(0,0,0,.14)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .sw.sel{border-color:var(--fg);box-shadow:none}}
+:root[data-theme="dark"] .sw.sel{border-color:var(--fg);box-shadow:none}
 #cols{display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:6px;width:154px;flex:none;min-height:74px}
 select{font-size:1rem;padding:8px 10px;border-radius:8px;border:1px solid var(--fg);background:var(--bg);color:var(--fg)}
 select:disabled{opacity:.42;cursor:default}
@@ -617,8 +628,8 @@ select:disabled{opacity:.42;cursor:default}
     <span id="cols"></span>
   </div>
   <button class="b big" id="play" style="margin:6px 0 18px">Играть</button>
-  <label class="opt chk" for="opt-not"><span>Показывать нотацию</span><input type="checkbox" id="opt-not"></label>
   <label class="opt chk" for="opt-rel"><span>Включить реликвии</span><input type="checkbox" id="opt-rel"></label>
+  <label class="opt chk" for="opt-not"><span>Показывать нотацию</span><input type="checkbox" id="opt-not"></label>
   <label class="opt chk" for="opt-log"><span>Показывать логи</span><input type="checkbox" id="opt-log"></label>
   <button class="b back-btn" id="solo-back">Назад</button>
 </main>
@@ -1066,8 +1077,8 @@ function recordScores() {
 
 /* Открывает модальное окно итогов с SVG-графиком счёта всех игроков */
 function showEndModal(titleText, subText) {
-  $('m-title').textContent = titleText;
-  $('m-sub').textContent = subText;
+  $('m-title').textContent = curLang === 'en' ? translateMsg(titleText) : titleText;
+  $('m-sub').textContent = curLang === 'en' ? translateMsg(subText) : subText;
 
   const W = 400, H = 190, padL = 32, padR = 14, padT = 14, padB = 24;
   const pw = W - padL - padR, ph = H - padT - padB;
@@ -1087,9 +1098,10 @@ function showEndModal(titleText, subText) {
     svg += `<text x="${padL - 5}" y="${+y + 3}" text-anchor="end" font-size="10" fill="currentColor" fill-opacity="0.6">${v}</text>`;
   }
   // Подписи оси X (первый и последний раунды)
-  svg += `<text x="${padL}" y="${H - 6}" text-anchor="start" font-size="10" fill="currentColor" fill-opacity="0.6">Х${pts[0].t}</text>`;
+  const _tPfx = curLang === 'en' ? 'T' : 'Х';
+  svg += `<text x="${padL}" y="${H - 6}" text-anchor="start" font-size="10" fill="currentColor" fill-opacity="0.6">${_tPfx}${pts[0].t}</text>`;
   if (pts.length > 1) {
-    svg += `<text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="currentColor" fill-opacity="0.6">Х${pts[pts.length - 1].t}</text>`;
+    svg += `<text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="10" fill="currentColor" fill-opacity="0.6">${_tPfx}${pts[pts.length - 1].t}</text>`;
   }
   // Линии счёта каждого участника
   for (let o = 1; o <= PL; o++) {
@@ -1123,7 +1135,7 @@ function showEndModal(titleText, subText) {
       .sort((a, b) => b.v - a.v)
       .map(r => `<div class="ct-row"><i style="background:var(--p${r.o})"></i><span>${NAMES[r.o]}: <b>${r.v}</b></span></div>`)
       .join('');
-    tipEl.innerHTML = `<div style="font-weight:700;margin-bottom:2px">Ход ${snap.t}</div>${rows}`;
+    tipEl.innerHTML = `<div style="font-weight:700;margin-bottom:2px">${curLang === 'en' ? 'Turn' : 'Ход'} ${snap.t}</div>${rows}`;
     tipEl.style.display = '';
     // Размещаем подсказку справа или слева от курсора, чтобы не выходила за края графика
     const px = (hx / W) * rect.width;
@@ -1539,7 +1551,7 @@ function start() {
     // При запуске из лобби используем выбранные цвета и стратегии каждого слота
     COLOF = [0, ...customNetConfig.colors];
     STR = customNetConfig.strats.map(st => st === 'random' ? ks[Math.random() * 3 | 0] : st);
-    NAMES = ['', 'Вы', ...customNetConfig.colors.slice(1).map(c => COLN[c])];
+    NAMES = ['', curLang === 'en' ? 'You' : 'Вы', ...customNetConfig.colors.slice(1).map(c => COLN[c])];
   } else {
     // Одиночная игра: при BOTS >= 3 гарантируем все 3 типажа на поле
     if (BOTS >= 3) {
@@ -1554,7 +1566,7 @@ function start() {
     if (PC > PL) PC = 1;
     const rest = Array.from({ length: PL }, (_, k) => k + 1).filter(c => c !== PC);
     COLOF = [0, PC, ...rest];
-    NAMES = ['', 'Вы', ...rest.map(c => COLN[c])];
+    NAMES = ['', curLang === 'en' ? 'You' : 'Вы', ...rest.map(c => COLN[c])];
   }
   for (let o = 1; o <= PL; o++) {
     const cIdx = COLOF[o];
@@ -2109,7 +2121,7 @@ function act(i) {
   if (over || busy || playerOut) return;
   // Понятная подсказка, если игрок кликнул по своей базе, которая ещё не окружена
   if (g[i].o === 1 && g[i].base && g[i].lvl < MAXL && !isBaseSurrounded(i, 1)) {
-    $('msg').textContent = 'Базу можно улучшать только когда она окружена вашими клетками или препятствиями.';
+    $('msg').textContent = curLang === 'en' ? 'A base can only be upgraded when surrounded by your tiles or walls.' : 'Базу можно улучшать только когда она окружена вашими клетками или препятствиями.';
     return;
   }
   if (!canAct(i, 1)) return;
@@ -2125,7 +2137,7 @@ function act(i) {
       }, 250);
       return null;
     }
-    $('msg').textContent = 'Не хватает ресурсов (нужно ' + c + ').';
+    $('msg').textContent = curLang === 'en' ? 'Not enough AP (need ' + c + ').' : 'Не хватает ресурсов (нужно ' + c + ').';
     return null;
   }
 
@@ -2145,16 +2157,17 @@ function act(i) {
   const dropped = (r === 'strip' || r === 'enclose') ? pruneDisconnected() : [];
   logDropped(dropped);
   pulseCell(i);
-  if (r === 'enclose') { playSfx('alchemy'); shakeGrid(); spawnPop(i, 'Контур!', '#7cffc8'); }
-  else if (r === 'tree2base') { playSfx('alchemy'); spawnPop(i, 'База I!', '#ffe07d'); }
+  const _en = curLang === 'en';
+  if (r === 'enclose') { playSfx('alchemy'); shakeGrid(); spawnPop(i, _en ? 'Contour!' : 'Контур!', '#7cffc8'); }
+  else if (r === 'tree2base') { playSfx('alchemy'); spawnPop(i, _en ? 'Base I!' : 'База I!', '#ffe07d'); }
   // Звуковой и визуальный отклик на действие игрока
   if (r === 'take' && t.relic) { playSfx('relic'); spawnPop(i, RELICS[t.relic].name + '!', '#ffe07d'); }
-  else if (r === 'mine') { playSfx('mine'); spawnPop(i, 'Сломано!', '#ffe07d'); shakeGrid(); }
-  else if (r === 'alchemy') { playSfx('alchemy'); spawnPop(i, 'База I!', '#ffe07d'); }
-  else if (r === 'split') { playSfx('split'); spawnPop(i, 'База I!', '#fff'); }
+  else if (r === 'mine') { playSfx('mine'); spawnPop(i, _en ? 'Broken!' : 'Сломано!', '#ffe07d'); shakeGrid(); }
+  else if (r === 'alchemy') { playSfx('alchemy'); spawnPop(i, _en ? 'Base I!' : 'База I!', '#ffe07d'); }
+  else if (r === 'split') { playSfx('split'); spawnPop(i, _en ? 'Base I!' : 'База I!', '#fff'); }
   else if (r === 'up') { playSfx('up'); spawnPop(i, ROM[t.lvl], '#fff'); }
   else if (r === 'strip') { playSfx('strip'); if (t.base || dropped.length) shakeGrid(); if (dropped.length) spawnPop(i, `−${dropped.length}`, '#ff8b80'); }
-  else if (r === 'def') { playSfx('def'); if (hasRelic(1, 'ram')) { shakeGrid(); spawnPop(i, 'Таран!', '#ffe07d'); } }
+  else if (r === 'def') { playSfx('def'); if (hasRelic(1, 'ram')) { shakeGrid(); spawnPop(i, _en ? 'Ram!' : 'Таран!', '#ffe07d'); } }
   else playSfx(r);
 
   if (r === 'up') $('msg').textContent = 'База улучшена до уровня ' + ROM[t.lvl] + '. Доход +1.';
@@ -2514,7 +2527,7 @@ $('play').onclick = () => {
   $('tomenu').style.display = '';
   $('tolobby').style.display = 'none';
   $('m-new').style.display = '';
-  $('m-menu').textContent = 'Меню';
+  $('m-menu').textContent = curLang === 'en' ? 'Menu' : 'Меню';
   $('m-menu').disabled = false;
   $('spd').disabled = false;
   showScreen('game');
@@ -2784,7 +2797,7 @@ function applyServerState(st) {
     scoreHistory = st.scoreHistory;
   }
   STR = Array.from({ length: BOTS }, (_, k) => st.strats[k + 2] || 'uni');
-  NAMES = ['', ...st.slots.map((s, idx) => idx + 1 === st.you ? 'Вы' : COLN[s.color])];
+  NAMES = ['', ...st.slots.map((s, idx) => idx + 1 === st.you ? (curLang === 'en' ? 'You' : 'Вы') : COLN[s.color])];
   st.slots.forEach((s, idx) => {
     document.documentElement.style.setProperty('--p' + (idx + 1), 'var(--c' + s.color + ')');
   });
@@ -2818,9 +2831,9 @@ function applyServerState(st) {
   renderNetBoard(st);
   if (st.over && $('end-modal').style.display === 'none') {
     $('m-new').style.display = 'none';
-    $('m-menu').textContent = 'В лобби';
+    $('m-menu').textContent = curLang === 'en' ? 'Lobby' : 'В лобби';
     $('m-menu').disabled = !netIsHost;
-    $('m-menu').title = netIsHost ? 'Вернуть всех игроков в лобби' : 'Только хост может вернуть комнату в лобби';
+    $('m-menu').title = curLang === 'en' ? (netIsHost ? 'Return all players to lobby' : 'Only the host can return the room to lobby') : (netIsHost ? 'Вернуть всех игроков в лобби' : 'Только хост может вернуть комнату в лобби');
     playSfx(st.winner === st.you ? 'win' : 'lose');
     showEndModal(st.winner === st.you ? 'Победа!' : 'Игра окончена', st.msg);
   }
@@ -3125,7 +3138,7 @@ function playScriptedBot(moves, done) {
     if (r === 'strip') pruneDisconnected();
     playSfx(r);
     if (r === 'strip' && g[cellIdx].base && prevLvl > g[cellIdx].lvl) {
-      spawnPop(cellIdx, `Ур. ${ROM[prevLvl]} → ${ROM[g[cellIdx].lvl]}`, '#ff8b80');
+      spawnPop(cellIdx, `${curLang === 'en' ? 'Lv.' : 'Ур.'} ${ROM[prevLvl]} → ${ROM[g[cellIdx].lvl]}`, '#ff8b80');
       shakeGrid();
     }
     pulseCell(cellIdx);
@@ -3142,7 +3155,7 @@ const TUT_STEPS = [
     clickAp: true,
     glowAp: true,
     setup() {
-      N = 7; BOTS = 1; PL = 2; STR = ['safe']; NAMES = ['', 'Вы', 'Красный'];
+      N = 7; BOTS = 1; PL = 2; STR = ['safe']; NAMES = ['', curLang === 'en' ? 'You' : 'Вы', curLang === 'en' ? 'Red' : 'Красный'];
       document.documentElement.style.setProperty('--p1', 'var(--c1)');
       document.documentElement.style.setProperty('--p2', 'var(--c2)');
       g = Array.from({ length: 49 }, () => ({ o: 0, base: false, def: 0, lvl: 0, tree: false, wall: false, relic: null }));
@@ -3455,13 +3468,13 @@ function handleTutorialClick(i) {
     const encSet = new Set(findEnclosedCells(1, -1));
     if (encSet.has(i) && canAct(i, 1)) {
       const moveCost = cost(i, 1);
-      if (moveCost > ap) { $('msg').textContent = 'Недостаточно ресурсов.'; return null; }
+      if (moveCost > ap) { $('msg').textContent = curLang === 'en' ? 'Not enough AP.' : 'Недостаточно ресурсов.'; return null; }
       ap -= moveCost;
       const r = apply(i, 1).r;
       if (r === 'enclose') {
         pruneDisconnected();
         playSfx('alchemy');
-        spawnPop(i, 'Бесплатно!', '#7cffc8');
+        spawnPop(i, curLang === 'en' ? 'Free!' : 'Бесплатно!', '#7cffc8');
         shakeGrid();
         if (!step) renderTutorialBoardOnly();
         else renderTutorial();
@@ -3472,7 +3485,7 @@ function handleTutorialClick(i) {
   if (!step || step.clickAp || i !== step.target()) return null;
   if (!canAct(i, 1)) { $('msg').textContent = 'Это действие сейчас недоступно.'; return null; }
   const firstCost = cost(i, 1);
-  if (firstCost > ap) { $('msg').textContent = 'Недостаточно ресурсов.'; return null; }
+  if (firstCost > ap) { $('msg').textContent = curLang === 'en' ? 'Not enough AP.' : 'Недостаточно ресурсов.'; return null; }
 
   tutHistory.push(cloneState());
   const maxClicks = step.repeatUntil ? Math.max(1, actionMult || 1) : 1;
@@ -3486,11 +3499,11 @@ function handleTutorialClick(i) {
     lastR = r;
     if (r === 'strip' || r === 'enclose') pruneDisconnected();
     playSfx(r === 'enclose' || r === 'tree2base' ? 'alchemy' : (r === 'take' && g[i].relic ? 'relic' : r));
-    if (r === 'enclose') { spawnPop(i, 'Бесплатно!', '#7cffc8'); shakeGrid(); }
+    if (r === 'enclose') { spawnPop(i, curLang === 'en' ? 'Free!' : 'Бесплатно!', '#7cffc8'); shakeGrid(); }
     else if (r === 'up') spawnPop(i, ROM[g[i].lvl], '#fff');
-    else if (r === 'split' || r === 'tree2base') spawnPop(i, 'База I!', '#ffe07d');
-    else if (r === 'def' && hasRelic(1, 'ram')) { spawnPop(i, 'Таран!', '#ffe07d'); shakeGrid(); }
-    else if (r === 'take' && g[i].relic) spawnPop(i, 'Таран!', '#ffe07d');
+    else if (r === 'split' || r === 'tree2base') spawnPop(i, curLang === 'en' ? 'Base I!' : 'База I!', '#ffe07d');
+    else if (r === 'def' && hasRelic(1, 'ram')) { spawnPop(i, curLang === 'en' ? 'Ram!' : 'Таран!', '#ffe07d'); shakeGrid(); }
+    else if (r === 'take' && g[i].relic) spawnPop(i, curLang === 'en' ? 'Ram!' : 'Таран!', '#ffe07d');
     if (step.repeatUntil && step.repeatUntil()) break;
     if (!step.repeatUntil) break;
   }
@@ -3923,7 +3936,19 @@ function trCommonMsg(txt) {
     .replace(/Вы освоили основные механики upkeep и испытали Таран в деле\. Нажмите «Выйти», чтобы сыграть партию\./, 'You learned the core mechanics of upkeep and tried out the Ram. Click Exit to play a match.')
     .replace(/Вы выбыли: у вас не осталось клеток\. Боты играют дальше до победы одного из них\./, 'You were eliminated: no tiles left. Bots continue playing.')
     .replace(/Ресурс захвачен! \+1 в каждый следующий ход, пока клетка ваша\./, 'Sawmill claimed! +1 AP each turn while owned.')
-    .replace(/База захвачена! Её доход добавится со следующего хода\./, 'Base claimed! Its income starts next turn.');
+    .replace(/База захвачена! Её доход добавится со следующего хода\./, 'Base claimed! Its income starts next turn.')
+    .replace(/^Победа! Вся сетка ваша\.$/, 'Victory! The entire board is yours.')
+    .replace(/^Победа!$/, 'Victory!')
+    .replace(/^Игра окончена$/, 'Game Over')
+    .replace(/^Ничья!$/, 'Draw!')
+    .replace(/Лимит (\d+) раундов! Побеждает (.+?) \((\d+) кл\.\)\./, 'Round limit ($1)! $2 wins ($3 tiles).')
+    .replace(/Лимит (\d+) раундов! Ничья: (.+?) \((\d+) кл\.\)\./, 'Round limit ($1)! Draw: $2 ($3 tiles).')
+    .replace(/Игра окончена: победил (.+?)!/, 'Game over: $1 wins!')
+    .replace(/Игра окончена: (.+?) занял всю сетку!/, 'Game over: $1 captured the entire board!')
+    .replace(/(.+?) победил!/, '$1 wins!')
+    .replace(/\bсиний\b/gi, 'Blue').replace(/\bкрасный\b/gi, 'Red').replace(/\bзелёный\b/gi, 'Green')
+    .replace(/\bжёлтый\b/gi, 'Yellow').replace(/\bфиолетовый\b/gi, 'Purple').replace(/\bбирюзовый\b/gi, 'Teal')
+    .replace(/\bкоричневый\b/gi, 'Brown').replace(/\bрозовый\b/gi, 'Pink');
 }
 
 function applyLang(lang) {
@@ -3984,6 +4009,10 @@ function applyLang(lang) {
   // Цвета, стратегии и реликвии
   for (let i = 1; i <= 8; i++) {
     COLN[i] = curLang === 'en' ? I18N_COLORS_EN[i] : _origColnRu[i];
+  }
+  const _mySlot = netMode && netYou > 0 ? netYou : 1;
+  if (NAMES[_mySlot] === 'Вы' || NAMES[_mySlot] === 'You') {
+    NAMES[_mySlot] = curLang === 'en' ? 'You' : 'Вы';
   }
   for (const k of Object.keys(S)) {
     S[k].d = curLang === 'en' ? (I18N_STRATS_EN[k] || _origStratsRu[k]) : _origStratsRu[k];
