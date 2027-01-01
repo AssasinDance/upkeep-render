@@ -2767,10 +2767,18 @@ function applyServerState(st) {
     document.documentElement.style.setProperty('--p' + (idx + 1), 'var(--c' + s.color + ')');
   });
 
+  _lastNetIncome = typeof st.income === 'number' ? st.income : _lastNetIncome;
   // Поддерживаем как полный снимок (cells), так и дельта-обновление (cellDeltas)
   if (Array.isArray(st.cells)) {
+    _optPending.clear();
     g = st.cells.map(c => c.fog ? { o: 0, base: false, def: 0, fog: true } : c);
   } else if (Array.isArray(st.cellDeltas) && g.length === N * N) {
+    const updated = new Set(st.cellDeltas.map(d => d[0]));
+    // Откатываем только те оптимистично изменённые клетки, которые сервер не подтвердил в дельте
+    for (const [idx, prevCell] of _optPending.entries()) {
+      if (!updated.has(idx)) g[idx] = prevCell;
+    }
+    _optPending.clear();
     for (const [idx, c] of st.cellDeltas) {
       g[idx] = c.fog ? { o: 0, base: false, def: 0, fog: true } : c;
     }
@@ -2847,6 +2855,29 @@ function renderNetBoard(st) {
 }
 
 // Перехватываем клики и завершение хода в сетевом режиме
+let _optPending = new Map();
+let _lastNetIncome = 0;
+
+function paintSingleNetCell(i, you) {
+  const t = g[i], c = cells[i];
+  if (!t || !c || t.fog) return;
+  const actionable = !over && activeOwner === you && !playerOut && canAct(i, you) && cost(i, you) <= ap;
+  c.b.className = 'c o' + t.o + (t.wall ? ' wall' : '') + (t.relic ? ' is-relic' : '')
+    + (actionable ? ' act' : '') + (actionable && t.o !== you ? ' can' : '')
+    + (t.base ? ' is-base' : '') + (t.def > 0 ? ' has-def' : '') + (i === lastIdx ? ' last' : '');
+  const pendingBase = t.o > 0 && isPendingBase(i, t.o);
+  c.m.textContent = t.base ? (t.o === you ? '★' : t.o === 0 ? '☆' : '☠') : (t.relic ? RELICS[t.relic].sym : (t.tree ? '♣\uFE0E' : (pendingBase ? '◷' : '')));
+  c.lv.textContent = t.base ? ROM[t.lvl] : '';
+  c.d.textContent = t.def > 0 ? String(t.def) : '';
+  c.b.disabled = over || activeOwner !== you || playerOut || (!!t.wall && !actionable);
+}
+
+function paintNetCellAndNeighbors(i, you) {
+  paintSingleNetCell(i, you);
+  const nbs = neighbors(i);
+  for (let k = 0; k < nbs.length; k++) paintSingleNetCell(nbs[k], you);
+}
+
 let _origAct = act;
 act = function(i) {
   if (netMode && netWs && netWs.readyState === 1) {
@@ -2861,7 +2892,53 @@ act = function(i) {
       return null;
     }
     if (!canAct(i, netYou) || cost(i, netYou) > ap) return null;
+
+    // Отправляем легитимный ход на сервер
     netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult }));
+
+    // Оптимистичное обновление для мгновенного отклика (с поддержкой ×1/×5/×10/×30)
+    if (clickMode === 'classic') {
+      const steps = Math.max(1, actionMult | 0);
+      let sfx = '', changed = false;
+      for (let s = 0; s < steps; s++) {
+        if (!canAct(i, netYou)) break;
+        const mc = cost(i, netYou);
+        if (mc > ap) break;
+        // Пропускаем локальную симуляцию только для сложных каскадов (колба, таран, контур, превращение дерева в базу)
+        const isTake  = t.o === 0 && !t.wall && !isCellInEnclosed(i, netYou);
+        const isFort  = t.o === netYou && !(t.tree && hasRelic(netYou, 'flask')) && !(t.tree && t.def >= 9);
+        const isDef   = t.o !== 0 && t.o !== netYou && t.def > 0 && !hasRelic(netYou, 'ram');
+        const isStrip = t.o !== 0 && t.o !== netYou && t.def === 0 && !t.wall && !isCellInEnclosed(i, netYou);
+        if (!isTake && !isFort && !isDef && !isStrip) break;
+
+        if (!_optPending.has(i)) _optPending.set(i, { ...t });
+        ap -= mc;
+        lastIdx = i;
+        changed = true;
+        if (isTake) {
+          t.o = netYou;
+          if (!sfx) sfx = t.relic ? 'relic' : 'take';
+          break;
+        } else if (isFort) {
+          if (t.base && t.lvl < MAXL) { t.lvl++; t.def++; if (!sfx) sfx = 'up'; }
+          else { t.def++; if (!sfx) sfx = 'fort'; }
+        } else if (isDef) {
+          t.def--;
+          if (!sfx) sfx = 'def';
+        } else if (isStrip) {
+          t.o = 0; t.def = 0;
+          if (!sfx) sfx = 'strip';
+          break;
+        }
+      }
+      if (changed) {
+        if (sfx) playSfx(sfx);
+        pulseCell(i);
+        paintNetCellAndNeighbors(i, netYou);
+        const inc = _lastNetIncome || apFor(netYou);
+        $('ap').textContent = curLang === 'en' ? `${ap} (income ${inc})` : `${ap} (доход ${inc})`;
+      }
+    }
     return null;
   }
   return _origAct(i);
