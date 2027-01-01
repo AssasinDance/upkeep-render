@@ -308,6 +308,7 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
   position:absolute;top:10px;right:12px;
   width:30px;height:30px;border-radius:8px;
   border:0;background:transparent;color:var(--fg);
+  display:flex;align-items:center;justify-content:center;padding:0;
   font-size:1.35rem;line-height:1;cursor:pointer;opacity:.7;
 }
 .modal-close:hover{opacity:1;background:var(--panel)}
@@ -2849,7 +2850,17 @@ function renderNetBoard(st) {
 let _origAct = act;
 act = function(i) {
   if (netMode && netWs && netWs.readyState === 1) {
-    if (over || busy || playerOut) return null;
+    if (over || busy || playerOut || activeOwner !== netYou) return null;
+    const t = g[i];
+    if (!t || t.fog) return null;
+    // Проверка легитимности хода на клиенте перед отправкой на сервер
+    if (t.o === netYou && t.base && t.lvl < MAXL && !isBaseSurrounded(i, netYou)) {
+      $('msg').textContent = curLang === 'en'
+        ? 'A base can only be upgraded when surrounded by your tiles or walls.'
+        : 'Базу можно улучшать только когда она окружена вашими клетками или препятствиями.';
+      return null;
+    }
+    if (!canAct(i, netYou) || cost(i, netYou) > ap) return null;
     netWs.send(JSON.stringify({ type: 'act', cell: i, mult: actionMult }));
     return null;
   }
@@ -3683,7 +3694,6 @@ const I18N_UI = {
     'tolobby': 'В лобби',
     'tut-back': 'Назад',
     'tut-exit': 'Выйти',
-    'm-close': 'Закрыть',
     'm-menu': 'В меню',
     'm-new': 'Новая игра'
   },
@@ -3707,7 +3717,6 @@ const I18N_UI = {
     'tolobby': 'Lobby',
     'tut-back': 'Back',
     'tut-exit': 'Exit',
-    'm-close': 'Close',
     'm-menu': 'Menu',
     'm-new': 'New Game'
   }
@@ -3817,6 +3826,13 @@ function applyLang(lang) {
   for (const [id, text] of Object.entries(ui)) {
     const el = document.getElementById(id);
     if (el) el.textContent = text;
+  }
+  // Для кнопки закрытия модалки сохраняем символ крестика ×, переводим только подсказку
+  const mClose = document.getElementById('m-close');
+  if (mClose) {
+    const lbl = curLang === 'en' ? 'Close' : 'Закрыть';
+    mClose.title = lbl;
+    mClose.setAttribute('aria-label', lbl);
   }
 
   // Текстовые метки и заголовки в меню / лобби (ТОЛЬКО листовые элементы без вложенных input/#cols!)
