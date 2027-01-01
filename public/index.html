@@ -299,6 +299,7 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
 }
 .modal-card{
   position:relative;width:100%;max-width:460px;
+  max-height:calc(100dvh - 32px);overflow-y:auto;box-sizing:border-box;
   background:var(--bg);color:var(--fg);
   border:1px solid var(--border);border-radius:14px;
   padding:20px 18px 18px;box-shadow:0 18px 42px rgba(0,0,0,.38);
@@ -371,21 +372,15 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
 /* Курсор-указатель только для клеток, на которые можно нажать прямо сейчас */
 .c.act{cursor:pointer}
 /* Выделение клеток с реликвиями: заметная золотистая рамка и мягкое свечение */
-@keyframes relicGlow{0%,100%{box-shadow:inset 0 0 0 2px #f2c94c}50%{box-shadow:inset 0 0 0 2px #ffe07d,0 0 8px rgba(242,201,76,.45)}}
-.c.is-relic{box-shadow:inset 0 0 0 2px #f2c94c;animation:relicGlow 2.4s ease-in-out infinite}
+.c.is-relic{box-shadow:inset 0 0 0 2px #f2c94c}
 /* Подсветка готового к захвату контура как единой области (клик бесплатно забирает всю область).
    Внутренние стороны расширяются на половину зазора сетки, чтобы рамка и заливка сливались в один контур. */
-@keyframes encPulse{
-  0%,100%{border-color:#36d99a;background:rgba(54,217,154,.16)}
-  50%{border-color:#7cffc8;background:rgba(124,255,200,.28)}
-}
 .c.can-enclose{z-index:2}
 .c.can-enclose::after{
   content:'';position:absolute;pointer-events:none;z-index:2;
   top:calc(-0.5 * var(--gap,4px));bottom:calc(-0.5 * var(--gap,4px));
   left:calc(-0.5 * var(--gap,4px));right:calc(-0.5 * var(--gap,4px));
-  border:0 solid #36d99a;border-radius:0;
-  animation:encPulse 1.6s ease-in-out infinite;
+  border:0 solid #36d99a;background:rgba(54,217,154,.18);border-radius:0;
 }
 .c.can-enclose.enc-t::after{top:0;border-top-width:3px}
 .c.can-enclose.enc-b::after{bottom:0;border-bottom-width:3px}
@@ -424,7 +419,8 @@ h1{font-family:"Comfortaa",sans-serif;font-weight:500;font-size:1.55rem;margin:4
 .c.last{z-index:2;animation:pulse .45s ease-out}
 .c.last::after{content:"";position:absolute;inset:-2px;border-radius:var(--rad,8px);border:2px solid var(--fg);pointer-events:none;opacity:.85}
 @keyframes pulse{0%{transform:scale(1.12)}100%{transform:scale(1)}}
-.c:hover:not(:disabled){transform:scale(.93)}
+@media (hover:hover) and (pointer:fine){.c:hover:not(:disabled){transform:scale(.93)}}
+.c:active:not(:disabled){transform:scale(.94)}
 .c:disabled{cursor:default}
 
 /* Счётчик защиты в правом верхнем углу обычной укреплённой клетки */
@@ -560,6 +556,21 @@ select:disabled{opacity:.42;cursor:default}
   margin:6px auto 0;padding:7px 11px;max-width:440px;
   background:var(--panel);border:1px solid #f2c94c;border-radius:8px;
   font-size:.8rem;line-height:1.4;text-align:center;
+}
+button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{
+  outline:3px solid #f2c94c;outline-offset:2px;
+}
+button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(:disabled){
+  transform:translateY(1px) scale(.98);
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    scroll-behavior:auto!important;
+    animation-duration:.01ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.01ms!important;
+  }
+  #grid.fx-shake{animation:none!important}
 }
 </style>
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png?v=2">
@@ -1152,7 +1163,20 @@ function showEndModal(titleText, subText) {
     .map(o => `<span><i style="background:var(--p${o})"></i>${NAMES[o]}: <b>${cnt(o)}</b></span>`)
     .join('');
 
+  if (typeof document !== 'undefined' && document.activeElement) {
+    window._lastFocusBeforeModal = document.activeElement;
+  }
   $('end-modal').style.display = 'flex';
+  const closeBtn = $('m-close');
+  if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
+}
+function closeEndModal() {
+  $('end-modal').style.display = 'none';
+  const prev = typeof window !== 'undefined' ? window._lastFocusBeforeModal : null;
+  if (prev && typeof prev.focus === 'function') {
+    try { prev.focus(); } catch (_) {}
+  }
+  if (typeof window !== 'undefined') window._lastFocusBeforeModal = null;
 }
 
 /* Обновляет правую панель из 5 иконок реликвий (подсвечены только те, что у игрока). */
@@ -1271,18 +1295,27 @@ function buildGrid() {
   el.onclick = e => {
     let btn = e.target.closest && e.target.closest('button.c');
     if (!btn && typeof e.clientX === 'number' && cells.length) {
-      // Если клик попал в узкий зазор между клетками — выбираем ближайшую клетку поля
-      let bestDist = Infinity, bestBtn = null;
-      for (let k = 0; k < cells.length; k++) {
-        const cb = cells[k].b;
-        const rc = cb.getBoundingClientRect ? cb.getBoundingClientRect() : null;
-        if (!rc) break;
-        const dx = e.clientX - (rc.left + rc.width / 2);
-        const dy = e.clientY - (rc.top + rc.height / 2);
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestDist) { bestDist = d2; bestBtn = cb; }
+      // Быстрый O(1) поиск ближайшей клетки по углам поля (2 чтения геометрии вместо N×N)
+      const r0 = cells[0].b.getBoundingClientRect ? cells[0].b.getBoundingClientRect() : null;
+      const rLast = cells[cells.length - 1].b.getBoundingClientRect ? cells[cells.length - 1].b.getBoundingClientRect() : null;
+      if (r0 && rLast && N > 0) {
+        const spanW = Math.max(1, rLast.right - r0.left);
+        const spanH = Math.max(1, rLast.bottom - r0.top);
+        const approxC = Math.max(0, Math.min(N - 1, Math.floor(((e.clientX - r0.left) / spanW) * N)));
+        const approxR = Math.max(0, Math.min(N - 1, Math.floor(((e.clientY - r0.top) / spanH) * N)));
+        let bestDist = Infinity, bestBtn = null;
+        for (let rr = Math.max(0, approxR - 1); rr <= Math.min(N - 1, approxR + 1); rr++) {
+          for (let cc = Math.max(0, approxC - 1); cc <= Math.min(N - 1, approxC + 1); cc++) {
+            const cb = cells[rr * N + cc].b;
+            const rc = cb.getBoundingClientRect();
+            const dx = e.clientX - (rc.left + rc.width / 2);
+            const dy = e.clientY - (rc.top + rc.height / 2);
+            const d2 = dx * dx + dy * dy;
+            if (d2 < bestDist) { bestDist = d2; bestBtn = cb; }
+          }
+        }
+        if (bestBtn && bestDist <= 40 * 40) btn = bestBtn;
       }
-      if (bestBtn && bestDist <= 40 * 40) btn = bestBtn;
     }
     if (!btn || btn.disabled) return;
     const idx = +btn.dataset.i;
@@ -1300,7 +1333,7 @@ function buildGrid() {
     const idx = btn ? +btn.dataset.i : -1;
     if (Number.isInteger(idx) && idx >= 0 && idx !== rectHover) {
       rectHover = idx;
-      if (typeof renderRectPreview === 'function') renderRectPreview();
+      if (typeof scheduleRectPreview === 'function') scheduleRectPreview();
     }
   };
 
@@ -2569,7 +2602,28 @@ $('tomenu').onclick = () => {
   $('end-modal').style.display = 'none';
   showScreen('menu-home');
 };
-$('m-close').onclick = () => { $('end-modal').style.display = 'none'; };
+$('m-close').onclick = () => closeEndModal();
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('keydown', e => {
+    const modal = $('end-modal');
+    if (!modal || modal.style.display === 'none') return;
+    if (e.key === 'Escape') {
+      closeEndModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusable = [...modal.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+        .filter(el => el.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault(); first.focus();
+      }
+    }
+  });
+}
 $('m-new').onclick = () => { $('end-modal').style.display = 'none'; start(); };
 $('m-menu').onclick = () => { $('end-modal').style.display = 'none'; gid++; showScreen('menu-home'); };
 
@@ -3654,25 +3708,48 @@ document.querySelectorAll('#mult-bar .tbtn').forEach(btn => {
     document.querySelectorAll('#mult-bar .tbtn').forEach(b => b.classList.toggle('active', b === btn));
   };
 });
-function clearRectSelect() {
-  rectStart = -1; rectHover = -1;
-  for (let k = 0; k < cells.length; k++) {
-    cells[k].b.classList.remove('rect-a', 'rect-prev');
+let _rectPrevIdx = [];
+let _rectPreviewScheduled = false;
+function scheduleRectPreview() {
+  if (_rectPreviewScheduled) return;
+  _rectPreviewScheduled = true;
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      _rectPreviewScheduled = false;
+      renderRectPreview();
+    });
+  } else {
+    _rectPreviewScheduled = false;
+    renderRectPreview();
   }
 }
-function renderRectPreview() {
-  for (let k = 0; k < cells.length; k++) {
-    cells[k].b.classList.remove('rect-a', 'rect-prev');
+function clearRectSelect() {
+  rectStart = -1; rectHover = -1;
+  for (let k = 0; k < _rectPrevIdx.length; k++) {
+    const ci = _rectPrevIdx[k];
+    if (cells[ci]) cells[ci].b.classList.remove('rect-a', 'rect-prev');
   }
+  _rectPrevIdx = [];
+}
+function renderRectPreview() {
+  for (let k = 0; k < _rectPrevIdx.length; k++) {
+    const ci = _rectPrevIdx[k];
+    if (cells[ci]) cells[ci].b.classList.remove('rect-a', 'rect-prev');
+  }
+  _rectPrevIdx = [];
   if (clickMode !== 'rect' || rectStart === -1 || rectStart >= cells.length) return;
   cells[rectStart].b.classList.add('rect-a');
+  _rectPrevIdx.push(rectStart);
   const end = rectHover >= 0 && rectHover < cells.length ? rectHover : rectStart;
   const r1 = Math.min(rectStart / N | 0, end / N | 0), r2 = Math.max(rectStart / N | 0, end / N | 0);
   const c1 = Math.min(rectStart % N, end % N), c2 = Math.max(rectStart % N, end % N);
   for (let rr = r1; rr <= r2; rr++) {
     for (let cc = c1; cc <= c2; cc++) {
       const idx = rr * N + cc;
-      if (idx !== rectStart && cells[idx]) cells[idx].b.classList.add('rect-prev');
+      if (idx !== rectStart && cells[idx]) {
+        cells[idx].b.classList.add('rect-prev');
+        _rectPrevIdx.push(idx);
+      }
     }
   }
 }
