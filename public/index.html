@@ -1582,12 +1582,14 @@ function updateMapEdge() {
       cb.style.backgroundPosition = '';
     }
   }
-  // Выравниваем #zoom-bar строго по правому краю сетки (учитывая ширину #relic-bar справа)
+  // Выравниваем #zoom-bar (и блок звука внутри него) строго по левой границе сетки, с учётом #relic-bar слева
   const zb = $('zoom-bar'), br = $('board-row');
   if (zb && br && typeof br.getBoundingClientRect === 'function') {
-    const rEdge = br.getBoundingClientRect().right;
-    const gEdge = el.getBoundingClientRect().right;
-    const pr = Math.max(0, Math.round(rEdge - gEdge));
+    const bRect = br.getBoundingClientRect();
+    const gRect = el.getBoundingClientRect();
+    const pl = Math.max(0, Math.round(gRect.left - bRect.left));
+    const pr = Math.max(0, Math.round(bRect.right - gRect.right));
+    zb.style.paddingLeft = pl + 'px';
     zb.style.paddingRight = pr + 'px';
   }
   // На широких экранах выравниваем верхний край кнопок справа по верхнему краю самой сетки (ниже нотации)
