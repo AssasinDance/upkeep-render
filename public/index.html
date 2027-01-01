@@ -100,7 +100,8 @@ main{position:relative;z-index:1}
 body::before{
   content:"";position:fixed;inset:-45vmax;z-index:0;pointer-events:none;
   background-image:url("bg-tile.png");background-repeat:repeat;background-size:640px 640px;
-  transform:rotate(25deg);
+  transform:translate3d(var(--bg-px,0px),var(--bg-py,0px),0) rotate(25deg);
+  transition:transform .25s ease-out;
   filter:invert(1);opacity:.22;
 }
 @media (prefers-color-scheme:dark){
@@ -626,7 +627,7 @@ button.b:active:not(:disabled),.tbtn:active:not(:disabled),.mode-btn:active:not(
   </div>
   <a class="tg-link" href="https://t.me/mansuswall" target="_blank" rel="noopener noreferrer" title="Telegram-канал @mansuswall" aria-label="Telegram-канал">
     <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 0 0-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"/>
+      <path d="M21.4 3.6c-.3-.2-.7-.2-1.1-.1L2.6 10.6c-.7.3-.7 1.3.1 1.6l4.6 1.6 1.8 5.5c.2.6 1 .8 1.5.4l2.5-2.1 4.6 3.4c.6.4 1.4.1 1.6-.6l3-15.6c.1-.5-.1-1-.5-1.2zM8.9 13.5l8.8-5.5c.2-.1.4.1.2.3l-7.2 6.5-.3 3.2-1.5-4.5z"/>
     </svg>
   </a>
 </main>
@@ -4535,6 +4536,28 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('resize', () => {
     if ($('game') && $('game').style.display !== 'none' && cells.length) updateMapEdge();
   });
+}
+
+// Лёгкий параллакс фоновой плитки по движению мыши (±16 px, отключается при reduced motion)
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document !== 'undefined' && document.body && document.body.style) {
+  const _reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const _finePtr = !window.matchMedia || window.matchMedia('(pointer: fine)').matches;
+  if (!_reduceMotion && _finePtr) {
+    let _bgRaf = false, _bgTx = 0, _bgTy = 0;
+    window.addEventListener('pointermove', e => {
+      if (e.pointerType && e.pointerType !== 'mouse') return;
+      const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
+      _bgTx = ((e.clientX / vw) - 0.5) * -28;
+      _bgTy = ((e.clientY / vh) - 0.5) * -28;
+      if (_bgRaf) return;
+      _bgRaf = true;
+      requestAnimationFrame(() => {
+        _bgRaf = false;
+        document.body.style.setProperty('--bg-px', _bgTx.toFixed(1) + 'px');
+        document.body.style.setProperty('--bg-py', _bgTy.toFixed(1) + 'px');
+      });
+    }, { passive: true });
+  }
 }
 applyLang(curLang);
 
