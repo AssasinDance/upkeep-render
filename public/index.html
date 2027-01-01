@@ -1209,13 +1209,33 @@ function renderLog() {
     return;
   }
   el.innerHTML = logs.map(e =>
-    `<div class="log-item"><span class="t">${curLang === 'en' ? 'T' : 'Х'}${e.t}</span>${e.who ? `<i style="background:var(--p${e.who})"></i>` : ''}<span>${e.text}</span></div>`
+    `<div class="log-item"><span class="t">${curLang === 'en' ? 'T' : 'Х'}${e.t}</span>${e.who ? `<i style="background:var(--p${e.who})"></i>` : ''}<span>${curLang === 'en' ? trCommonMsg(e.text) : e.text}</span></div>`
   ).join('');
 }
 
 /* Формирует понятную строку описания действия для журнала. */
 function describeAction(who, i, r, prevOwner, srcIdx) {
-  const t = g[i], xy = coord(i), name = who === 1 ? 'Вы' : NAMES[who];
+  const t = g[i], xy = coord(i), en = curLang === 'en';
+  const name = who === 1 ? (en ? 'You' : 'Вы') : NAMES[who];
+  if (en) {
+    if (r === 'up') return `${name}: base ${xy} upgraded to Level ${ROM[t.lvl]}`;
+    if (r === 'split') return `${name}: base ${coord(srcIdx)} split → Level I Base at ${xy}`;
+    if (r === 'alchemy') return `${name}: Flask turned sawmill ♣ ${xy} into a Level I Base`;
+    if (r === 'tree2base') return `${name}: sawmill ${xy} (10 defense) became a Level I Base`;
+    if (r === 'enclose') return `${name}: enclosed region captured at ${xy}`;
+    if (r === 'mine') return `${name}: Pickaxe destroyed wall ${xy}`;
+    if (r === 'fort') return `${name}: fortified ${xy} (defense: ${t.def})`;
+    if (r === 'def') return `${name}: reduced defense at ${xy} to ${t.def}`;
+    if (r === 'strip') {
+      const from = NAMES[prevOwner] ? ` from ${NAMES[prevOwner]}` : '';
+      return t.base
+        ? `${name}: removed ownership from base ${xy}${from} (Lv. ${ROM[t.lvl]})`
+        : `${name}: removed ownership from tile ${xy}${from}`;
+    }
+    if (t.base) return `${name}: claimed base ${xy} (Lv. ${ROM[t.lvl]})`;
+    if (t.tree) return `${name}: claimed sawmill ♣ ${xy}`;
+    return `${name}: claimed ${xy}`;
+  }
   if (r === 'up') return `${name}: база ${xy} улучшена до ${ROM[t.lvl]}`;
   if (r === 'split') return `${name}: база ${coord(srcIdx)} разделена → новая база I на ${xy}`;
   if (r === 'alchemy') return `${name}: колба превратила ♣ ${xy} в базу I`;
@@ -1744,7 +1764,7 @@ function start() {
     $('msg').textContent = curLang === 'en' ? 'Your turn.' : 'Ваш ход.';
     render();
   } else {
-    $('msg').textContent = curLang === 'en' ? `First turn: ${NAMES[activeOwner]}…` : `Первым ходит: ${NAMES[activeOwner]}…`;
+    $('msg').textContent = curLang === 'en' ? `First player: ${NAMES[activeOwner]}…` : `Первым ходит: ${NAMES[activeOwner]}…`;
     render();
     runLocalBotsUntilPlayer(gid);
   }
@@ -1766,7 +1786,7 @@ function check() {
     playerOut = true;
     const txt = 'Вы выбыли: у вас не осталось клеток. Боты играют дальше до победы одного из них.';
     $('msg').textContent = txt;
-    addLog(0, 'Вы выбыли. Наблюдение за игрой ботов.');
+    addLog(0, curLang === 'en' ? 'You were eliminated. Spectating bots.' : 'Вы выбыли. Наблюдение за игрой ботов.');
   }
 
   // Реликвии дают только усиления — победы за сбор всего набора нет.
@@ -1878,7 +1898,7 @@ function logDropped(dropped) {
     const list = byOwner[o];
     const whoTxt = o === 1 ? 'Вы' : NAMES[o];
     const detail = list.length <= 4 ? list.join(', ') : `${list.length} кл.`;
-    addLog(o, `${whoTxt}: потеряна связь с базой/♣ (${detail} стали ничейными)`);
+    addLog(o, curLang === 'en' ? `${whoTxt}: lost connection to base/♣ (${detail} cleared)` : `${whoTxt}: потеряна связь с базой/♣ (${detail} стали ничейными)`);
   }
 }
 
@@ -2029,7 +2049,7 @@ function penalizeLeader() {
     if (a !== leader && cnt(a) > 0) rel[a][leader] -= 5;
   }
   const whoTxt = leader === 1 ? 'Вы лидируете' : `Лидер ${NAMES[leader].toLowerCase()}`;
-  addLog(leader, `${whoTxt} (отрыв ${gap} кл.): отношение всех к лидеру -5`);
+  addLog(leader, curLang === 'en' ? `${leader === 1 ? 'You lead' : NAMES[leader] + ' leads'} (+${gap} tiles): everyone\'s relation to the leader -5` : `${whoTxt} (отрыв ${gap} кл.): отношение всех к лидеру -5`);
 }
 
 /* Останавливает авто-повтор действия при отпускании клетки или окончании ресурсов. */
@@ -2158,7 +2178,7 @@ function act(i) {
   logDropped(dropped);
   pulseCell(i);
   const _en = curLang === 'en';
-  if (r === 'enclose') { playSfx('alchemy'); shakeGrid(); spawnPop(i, _en ? 'Contour!' : 'Контур!', '#7cffc8'); }
+  if (r === 'enclose') { playSfx('alchemy'); shakeGrid(); spawnPop(i, _en ? 'Enclosed!' : 'Контур!', '#7cffc8'); }
   else if (r === 'tree2base') { playSfx('alchemy'); spawnPop(i, _en ? 'Base I!' : 'База I!', '#ffe07d'); }
   // Звуковой и визуальный отклик на действие игрока
   if (r === 'take' && t.relic) { playSfx('relic'); spawnPop(i, RELICS[t.relic].name + '!', '#ffe07d'); }
@@ -2318,7 +2338,7 @@ function runLocalBotsUntilPlayer(id) {
       busy = false;
       let note = '';
       if (!g.some(t => t.base && t.o === 1)) {
-        note = curLang === 'en' ? ' No bases left — income from tiles and ♣ only.' : ' У вас не осталось баз — доход только с территории и ♣.';
+        note = curLang === 'en' ? ' You have no bases left. You now earn AP only from tiles and sawmills ♣.' : ' У вас не осталось баз — доход только с территории и ♣.';
       } else if (!g.some(t => t.base && t.home === 1 && t.o === 1)) {
         note = curLang === 'en' ? ' Your starting base was lost.' : ' Ваша стартовая база потеряна.';
       }
@@ -2359,7 +2379,7 @@ function advanceLocalTurnOrder(id, cb) {
       const promoted = window.UpkeepShared.promotePendingBases(g, N, activeOwner, (i, w) => isBaseSurrounded(i, w));
       if (promoted.length) {
         const whoTxt = activeOwner === 1 ? 'Вы' : NAMES[activeOwner];
-        addLog(activeOwner, `${whoTxt}: новые базы I готовы (${promoted.map(coord).join(', ')})`);
+        addLog(activeOwner, curLang === 'en' ? `${whoTxt}: new Level I Bases ready (${promoted.map(coord).join(', ')})` : `${whoTxt}: новые базы I готовы (${promoted.map(coord).join(', ')})`);
       }
       ap = apFor(activeOwner) + firstTurnBonus(activeOwner);
       setTimeout(cb, SPEEDS[spdIdx].round);
@@ -2443,22 +2463,23 @@ function buildNetSlots() {
     netSlots.push({ role: idx === 0 ? 'host' : 'bot', color: (idx % 8) + 1, strat: 'random' });
   }
   netSlots.length = n;
+  const en = curLang === 'en';
   const box = $('n-slots');
   box.innerHTML = netSlots.map((sl, idx) => {
     const roleOpts = idx === 0
-      ? '<option value="host" selected>Вы (хост)</option>'
-      : `<option value="bot"${sl.role === 'bot' ? ' selected' : ''}>Бот</option>
-         <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>Игрок (ожидание)</option>`;
+      ? `<option value="host" selected>${en ? 'You (Host)' : 'Вы (хост)'}</option>`
+      : `<option value="bot"${sl.role === 'bot' ? ' selected' : ''}>${en ? 'Bot' : 'Бот'}</option>
+         <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>${en ? 'Player (Waiting)' : 'Игрок (ожидание)'}</option>`;
     const colOpts = Array.from({ length: 8 }, (_, k) => k + 1)
       .map(c => `<option value="${c}"${sl.color === c ? ' selected' : ''}>${COLN[c]}</option>`).join('');
     const stratOpts = sl.role === 'bot'
       ? `<select data-act="strat" data-i="${idx}">
-           <option value="random"${sl.strat === 'random' ? ' selected' : ''}>Случайная</option>
-           <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>Агрессор</option>
-           <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>Осторожный</option>
-           <option value="uni"${sl.strat === 'uni' ? ' selected' : ''}>Универсал</option>
+           <option value="random"${sl.strat === 'random' ? ' selected' : ''}>${en ? 'Random' : 'Случайная'}</option>
+           <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>${en ? 'Aggressive' : 'Агрессор'}</option>
+           <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>${en ? 'Cautious' : 'Осторожный'}</option>
+           <option value="uni"${sl.strat === 'uni' ? ' selected' : ''}>${en ? 'Balanced' : 'Универсал'}</option>
          </select>`
-      : `<span style="opacity:.6;font-size:.78rem">${sl.role === 'host' ? 'готово' : 'ожидание…'}</span>`;
+      : `<span style="opacity:.6;font-size:.78rem">${sl.role === 'host' ? (en ? 'Ready' : 'готово') : (en ? 'Waiting…' : 'ожидание…')}</span>`;
     return `<div class="n-slot">
       <i class="n-dot" style="background:var(--c${sl.color})"></i>
       <select data-act="role" data-i="${idx}"${idx === 0 ? ' disabled' : ''}>${roleOpts}</select>
@@ -2476,8 +2497,12 @@ function buildNetSlots() {
   const waiting = netSlots.filter(s => s.role === 'wait').length;
   $('net-start').disabled = waiting > 0;
   $('net-status').textContent = waiting > 0
-    ? `Ожидаем подключения игроков: ${waiting} (для реальной сети нужен WebSocket-сервер).`
-    : 'Все участники готовы — можно запускать игру! (Локальный запуск в этом окне.)';
+    ? (en
+        ? `Waiting for players to connect: ${waiting} (a WebSocket server is required for online play).`
+        : `Ожидаем подключения игроков: ${waiting} (для реальной сети нужен WebSocket-сервер).`)
+    : (en
+        ? 'All players are ready — you can start the game! (Local play in this window.)'
+        : 'Все участники готовы — можно запускать игру! (Локальный запуск в этом окне.)');
 }
 
 $('go-solo').onclick = () => showScreen('menu-solo');
@@ -2503,9 +2528,9 @@ $('join-go').onclick = () => {
   const val = normalizeCode($('join-code').value);
   if (!val) { $('join-msg').textContent = curLang === 'en' ? 'Enter the room code.' : 'Введите код комнаты.'; return; }
   if (roomCode && val === roomCode) {
-    $('join-msg').textContent = 'Вы уже в этой комнате — используйте экран создания.';
+    $('join-msg').textContent = curLang === 'en' ? 'You are already in this room. Use the room creation screen.' : 'Вы уже в этой комнате — используйте экран создания.';
   } else {
-    $('join-msg').textContent = 'Комната не найдена: для подключения других устройств нужен WebSocket-сервер.';
+    $('join-msg').textContent = curLang === 'en' ? 'Room not found. A WebSocket server is required to connect other devices.' : 'Комната не найдена: для подключения других устройств нужен WebSocket-сервер.';
   }
 };
 $('net-start').onclick = () => {
@@ -2597,7 +2622,7 @@ function closeNet() {
 function connectNetRoom(code, onReady, mode) {
   closeNet();
   if (!/^https?:$/.test(location.protocol)) {
-    $('join-msg').textContent = 'Откройте игру через сервер игры (http://localhost:3000 или Render), а не как file://.';
+    $('join-msg').textContent = curLang === 'en' ? 'Open the game through the game server (http://localhost:3000 or Render), not as a file:// URL.' : 'Откройте игру через сервер игры (http://localhost:3000 или Render), а не как file://.';
     return;
   }
   const ws = new WebSocket(wsUrlForRoom(code, mode));
@@ -2606,8 +2631,8 @@ function connectNetRoom(code, onReady, mode) {
 
   ws.onopen = () => { if (onReady) onReady(ws); };
   ws.onerror = () => {
-    $('net-status').textContent = 'Не удалось подключиться к серверу игры. Проверьте, что сервер запущен.';
-    $('join-msg').textContent = 'Ошибка подключения к комнате.';
+    $('net-status').textContent = curLang === 'en' ? 'Could not connect to the game server. Make sure the server is running.' : 'Не удалось подключиться к серверу игры. Проверьте, что сервер запущен.';
+    $('join-msg').textContent = curLang === 'en' ? 'Could not connect to the room.' : 'Ошибка подключения к комнате.';
   };
   ws.onclose = () => {
     if (netWs === ws) { netWs = null; }
@@ -2616,8 +2641,8 @@ function connectNetRoom(code, onReady, mode) {
     let data;
     try { data = JSON.parse(ev.data); } catch { return; }
     if (data.type === 'error') {
-      $('join-msg').textContent = data.message || 'Ошибка комнаты.';
-      $('net-status').textContent = data.message || 'Ошибка комнаты.';
+      $('join-msg').textContent = curLang === 'en' ? trCommonMsg(data.message || 'Room error.') : (data.message || 'Ошибка комнаты.');
+      $('net-status').textContent = curLang === 'en' ? trCommonMsg(data.message || 'Room error.') : (data.message || 'Ошибка комнаты.');
       return;
     }
     if (data.type === 'lobby') {
@@ -2659,17 +2684,17 @@ function renderNetLobby(serverSlots) {
     const isMe = (idx + 1) === netYou;
     const en = curLang === 'en';
     const roleLabel = sl.role === 'host'
-      ? (isMe ? (en ? 'You (host)' : 'Вы (хост)') : (en ? 'Host' : 'Хост'))
+      ? (isMe ? (en ? 'You (Host)' : 'Вы (хост)') : (en ? 'Host' : 'Хост'))
       : sl.role === 'human'
         ? (isMe ? (en ? 'You' : 'Вы') : (en ? 'Player' : 'Игрок'))
         : sl.role === 'bot'
           ? (en ? 'Bot' : 'Бот')
-          : (en ? 'Player (waiting)' : 'Игрок (ожидание)');
+          : (en ? 'Player (Waiting)' : 'Игрок (ожидание)');
     const roleSel = idx === 0 || !netIsHost || sl.occupied
       ? `<span style="opacity:.9;font-size:.8rem">${roleLabel}</span>`
       : `<select data-act="role" data-i="${idx}">
            <option value="bot"${sl.role === 'bot' ? ' selected' : ''}>${en ? 'Bot' : 'Бот'}</option>
-           <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>${en ? 'Player (waiting)' : 'Игрок (ожидание)'}</option>
+           <option value="wait"${sl.role === 'wait' ? ' selected' : ''}>${en ? 'Player (Waiting)' : 'Игрок (ожидание)'}</option>
          </select>`;
     // Не-хост может менять ТОЛЬКО свой собственный цвет; хост — любой цвет
     const canEditColor = netIsHost || isMe;
@@ -2684,7 +2709,7 @@ function renderNetLobby(serverSlots) {
     const stratSel = sl.role === 'bot'
       ? `<select data-act="strat" data-i="${idx}"${!netIsHost ? ' disabled' : ''}>
            <option value="random"${sl.strat === 'random' ? ' selected' : ''}>${en ? 'Random' : 'Случайная'}</option>
-           <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>${en ? 'Aggressor' : 'Агрессор'}</option>
+           <option value="aggro"${sl.strat === 'aggro' ? ' selected' : ''}>${en ? 'Aggressive' : 'Агрессор'}</option>
            <option value="safe"${sl.strat === 'safe' ? ' selected' : ''}>${en ? 'Cautious' : 'Осторожный'}</option>
            <option value="uni"${sl.strat === 'uni' ? ' selected' : ''}>${en ? 'Balanced' : 'Универсал'}</option>
          </select>`
@@ -2986,7 +3011,7 @@ function applyOptimisticNetAction(i, mult, you, isReplay = false) {
     if (sfx) playSfx(sfx);
     if (enclosedComp) {
       shakeGrid();
-      spawnPop(i, curLang === 'en' ? 'Contour!' : 'Контур!', '#7cffc8');
+      spawnPop(i, curLang === 'en' ? 'Enclosed!' : 'Контур!', '#7cffc8');
     }
     pulseCell(i);
     // Пересчитываем подсветку контуров и плавно обновляем затронутые клетки (без раскрытия тумана войны)
@@ -3871,12 +3896,12 @@ const I18N_UI = {
   },
   en: {
     'go-tut': 'Tutorial',
-    'go-solo': 'Solo Game',
+    'go-solo': 'Single-Player',
     'go-net': 'Multiplayer',
     'play': 'Start Game',
     'solo-back': 'Back',
     'go-net-create': 'Create Room',
-    'go-net-join': 'Join by Code',
+    'go-net-join': 'Join with a Code',
     'net-back': 'Back',
     'copy-code': 'Copy',
     'net-start': 'Start Game',
@@ -3886,7 +3911,7 @@ const I18N_UI = {
     'end': 'End Turn',
     'new': 'New Game',
     'tomenu': 'Menu',
-    'tolobby': 'Lobby',
+    'tolobby': 'Back to Lobby',
     'tut-back': 'Back',
     'tut-exit': 'Exit',
     'm-menu': 'Menu',
@@ -3896,63 +3921,73 @@ const I18N_UI = {
 
 const I18N_LABELS = {
   'Размер сетки': 'Grid Size',
-  'Количество ботов': 'Bots',
-  'Количество игроков': 'Players',
+  'Количество ботов': 'Number of Bots',
+  'Количество игроков': 'Number of Players',
   'Ваш цвет': 'Your Color',
-  'Показывать нотацию': 'Show Coordinates',
-  'Показывать координаты': 'Show Coordinates',
+  'Показывать нотацию': 'Show Grid Coordinates',
+  'Показывать координаты': 'Show Grid Coordinates',
   'Включить реликвии': 'Enable Relics',
   'Показывать логи': 'Show Logs',
   'Журнал действий': 'Action Log',
-  'Игроков': 'Players',
+  'Игроков': 'Number of Players',
   'Создание комнаты': 'Create Room',
   'Создать комнату': 'Create Room',
   'Код для подключения': 'Room Code',
-  'Присоединиться по коду': 'Join by Code',
+  'Присоединиться по коду': 'Join with a Code',
   'Введите код комнаты (например, 6SRX или UPK-6SRX), чтобы подключиться к игре.': 'Enter the room code (e.g., 6SRX or UPK-6SRX) to join the game.',
-  'Пока нет ходов.': 'No moves yet.'
+  'Пока нет ходов.': 'No moves yet.',
+  'Реликвии': 'Relics',
+  'Масштаб сетки': 'Board Zoom',
+  'Отдалить': 'Zoom Out',
+  'Приблизить': 'Zoom In',
+  'Ресурсов за клик': 'AP per Click',
+  'Режим клика': 'Click Mode',
+  'Классический клик по одной клетке': 'Single-Tile Click',
+  'Выбор области: первый угол → второй угол': 'Area Selection: First Corner → Second Corner',
+  'Закрыть': 'Close',
+  'Мгнов.': 'Instant'
 };
 
 const I18N_COLORS_EN = ['', 'Blue', 'Red', 'Green', 'Yellow', 'Purple', 'Teal', 'Brown', 'Pink'];
 const I18N_STRATS_EN = {
-  aggro: 'aggressor (rushes bases & ♣)',
-  safe:  'cautious (fortifies ♣, protects bases & saves AP)',
-  uni:   'balanced (economy & base growth)'
+  aggro: 'Aggressive (targets bases and sawmills ♣)',
+  safe:  'Cautious (fortifies sawmills ♣, protects bases, and saves AP)',
+  uni:   'Balanced (focuses on the economy and base expansion)'
 };
 const I18N_RELICS_EN = {
-  knife: { name: 'Knife', desc: 'strip undefended tile for free (0 AP)' },
-  ram:   { name: 'Ram',   desc: 'destroy all enemy defense for 1 AP' },
-  wall:  { name: 'Wall',  desc: 'stripping your bases & ♣ costs 5 AP' },
-  flask: { name: 'Flask', desc: 'fortifying ♣ turns it into Base I (resets def to 0)' },
-  pick:  { name: 'Pick',  desc: 'break a wall for free (0 AP)' }
+  knife: { name: 'Knife',   desc: 'remove ownership from an undefended tile for free (0 AP)' },
+  ram:   { name: 'Ram',     desc: 'remove all defense from an enemy tile for 1 AP' },
+  wall:  { name: 'Wall',    desc: 'removing ownership from your bases and sawmills ♣ costs 5 AP' },
+  flask: { name: 'Flask',   desc: 'fortifying a sawmill ♣ turns it into a Level I Base (defense resets to 0)' },
+  pick:  { name: 'Pickaxe', desc: 'destroy a wall for free (0 AP)' }
 };
 
 const I18N_TUT_EN = [
-  ['Step 1 · Resources & Income', '“AP” is what you can spend this turn; “income” is how much AP you receive next turn (from bases and sawmills ♣). Click the highlighted bar at the top.'],
+  ['Step 1 · Resources & Income', 'AP (action points) are the points you can spend during your turn. Your income is the AP you receive at the start of your next turn from bases and sawmills ♣. Click the highlighted bar at the top.'],
   ['Step 2 · Claim a Tile', 'Claiming an adjacent empty tile costs 1 AP. Click tile C4 next to your base.'],
-  ['Step 3 · Sawmill (♣)', 'Tiles marked with ♣ are sawmills. They grant +1 AP every turn while you own them. Claim sawmill D4 for 1 AP.'],
-  ['Step 4 · Fortify a Tile', 'Clicking your own ordinary tile adds +1 defense for 1 AP. Enemies must spend 1 AP per defense point to break through. Fortify C4.'],
-  ['Step 5 · Upgrade Base (I → II)', 'Base B4 is surrounded on all 4 sides, so you can upgrade it. Level I gives 1 AP/turn, Level II gives 2 AP/turn (plus defense rises with level). Upgrade B4 for 1 AP.'],
-  ['Step 6 · Upgrade Cost Scales (II → III)', 'You spent all AP, the opponent took a turn, and now you have fresh income. Upgrade cost equals current level — upgrade B4 to Level III for 2 AP (base income becomes 3 AP/turn).'],
-  ['Step 7 · Upgrade Base (III → IV)', 'Upgrade B4 to Level IV for 3 AP (base income becomes 4 AP/turn).'],
-  ['Step 8 · Claim Tile C5', 'You have 1 AP left. Claim the empty tile C5 below to open a path toward the center.'],
-  ['Step 9 · Max Level (IV → V)', 'Your new turn brought full income. Upgrade B4 to max Level V for 4 AP (base income: 5 AP/turn and defense 4).'],
-  ['Step 10 · Base Expansion (Pending ◷)', 'Your own ordinary tiles adjacent to a surrounded Level V base (including C4) get a clock icon ◷ — at the start of your next turn they automatically become Base I keeping their defense. Meanwhile you can fortify C4 for 1 AP.'],
-  ['Step 11 · Base & Sawmill Synergy', 'Every base gets +1 AP/turn for EACH adjacent base or sawmill ♣. Claim sawmill C3 — once pending tile C4 becomes a base next turn, C3 will boost its income.'],
-  ['Step 12 · Multiplier Buttons (×1 / ×5 / ×10 / ×30)', 'Below the board are multiplier buttons controlling how much AP to spend per click (capped by available AP). Select ×5 and click D4 to pour both remaining AP into it.'],
-  ['Step 13 · Clear an Enemy Tile', 'The bot captured sawmill D4 and stripped defense from pending tile C4. At the start of your turn C4 automatically became Base I (and if an enemy strips a Level II–V base, its level drops by 1). Click D5 to clear it for 1 AP.'],
-  ['Step 14 · Build a Corner Contour (1/2)', 'Contours can use board edges as boundaries. Head to the top-left corner: claim empty tile B2 for 1 AP.'],
-  ['Step 15 · Build a Corner Contour (2/2)', 'Claim empty tile B1 for 1 AP — together with the top and left edges this encloses 3 tiles (A1, A2, A3).'],
-  ['Step 16 · Free Corner Contour Capture', 'Region A1–A2–A3 touches two adjacent edges with NO enemies inside — so it pulses in turquoise. Click A1 to capture all 3 tiles for FREE.'],
-  ['Step 17 · Wall-Assisted Contour', 'Walls (E1 and E2) also act as contour boundaries! Claim empty tile D3 for 1 AP to enclose C1–C2–D1–D2 with the walls and top edge.'],
-  ['Step 18 · Free Wall-Contour Capture', 'All 4 tiles (C1, C2, D1, D2) with no enemies inside glow as one turquoise region — contours NEVER capture enemy tiles, but take neutral ones (including sawmill D1) for free. Click D2.'],
-  ['Step 19 · One Step Closer to Ram', 'Claim empty tile E3 (1 AP).'],
-  ['Step 20 · Strip Enemy Defense', 'To clear a fortified enemy tile, remove its defense first (1 AP per point). Click F3 (defense 4).'],
-  ['Step 21 · Strip Enemy Color', 'Defense is gone. Click F3 again to strip the opponent color for 1 AP.'],
-  ['Step 22 · Claim Tile F3', 'Click empty F3 once more to claim it for 1 AP right next to the relic.'],
-  ['Step 23 · Sawmill → Base I (10 Defense)', 'Reaching 10 defense on a sawmill ♣ transforms it into a Level I base (defense is kept). You have enough AP for ten fortifications — select ×10 and click sawmill D1.'],
-  ['Step 24 · Capture Relic “Ram”', 'Claim the “Ram” relic (⛨) on G3 for 1 AP — it destroys ALL enemy defense for 1 AP.'],
-  ['Step 25 · Use the Ram', 'Feel the difference! Click enemy tile G4 (defense 5) — Ram wipes ALL defense in a single hit for 1 AP.']
+  ['Step 3 · Sawmill (♣)', 'A tile marked ♣ is a sawmill. It provides +1 AP each turn while you own it. Claim sawmill D4 for 1 AP.'],
+  ['Step 4 · Fortify a Tile', 'Fortifying one of your ordinary tiles adds 1 defense for 1 AP. An enemy must spend 1 AP per defense point to remove its defense. Fortify C4.'],
+  ['Step 5 · Upgrade Base (I → II)', 'Base B4 is surrounded on all four sides, so you can upgrade it. A Level I Base provides 1 AP per turn; a Level II Base provides 2 AP per turn. Its defense also increases with each level. Upgrade B4 for 1 AP.'],
+  ['Step 6 · Upgrade Cost (II → III)', 'You spent all your AP, your opponent took a turn, and you now have your income for the new turn. The upgrade cost equals the base’s current level. Upgrade B4 to Level III for 2 AP. Its income will become 3 AP per turn.'],
+  ['Step 7 · Upgrade Base (III → IV)', 'Upgrade B4 to Level IV for 3 AP. Its income will become 4 AP per turn.'],
+  ['Step 8 · Claim Tile C5', 'You have 1 AP left. Claim the empty tile C5 below your territory to open a path toward the center.'],
+  ['Step 9 · Maximum Level (IV → V)', 'Your new turn has started and your AP income has been replenished. Upgrade B4 to the maximum Level V for 4 AP. Its income will become 5 AP per turn and its defense will be 4.'],
+  ['Step 10 · Base Expansion (Pending ◷)', 'Your ordinary tiles next to a surrounded Level V Base (including C4) receive a clock icon ◷. At the start of your next turn, they automatically become Level I Bases, retaining their defense. You can still fortify C4 for 1 AP now.'],
+  ['Step 11 · Base & Sawmill Synergy', 'Each base gains +1 AP per turn for every adjacent base or sawmill ♣. Claim sawmill C3. When pending tile C4 becomes a base next turn, C3 will increase its income.'],
+  ['Step 12 · AP Multipliers (×1 / ×5 / ×10 / ×30)', 'The multiplier buttons below the board set how much AP you spend with each click, up to the AP you have available. Select ×5 and click D4 to spend your remaining 2 AP on it.'],
+  ['Step 13 · Clear an Enemy Tile', 'The bot claimed sawmill D4 and removed the defense from pending tile C4. At the start of your turn, C4 automatically became a Level I Base. If an enemy removes ownership from a Level II–V base, its level decreases by 1. Click D5 to clear it for 1 AP.'],
+  ['Step 14 · Build a Corner Enclosure (1/2)', 'Board edges can form part of an enclosure. Move toward the top-left corner: claim the empty tile B2 for 1 AP.'],
+  ['Step 15 · Build a Corner Enclosure (2/2)', 'Claim the empty tile B1 for 1 AP. Together with the top and left board edges, your tiles enclose A1, A2, and A3.'],
+  ['Step 16 · Capture an Enclosed Corner for Free', 'The region A1–A2–A3 touches two adjacent board edges and contains no enemies, so it pulses turquoise. Click A1 to claim all three tiles for free.'],
+  ['Step 17 · Wall-Assisted Enclosure', 'Walls E1 and E2 can also form enclosure boundaries. Claim the empty tile D3 for 1 AP to enclose C1, C2, D1, and D2 using the walls and the top board edge.'],
+  ['Step 18 · Capture a Wall-Bounded Region for Free', 'All four tiles (C1, C2, D1, and D2) glow turquoise as one region because there are no enemies inside. Enclosures never capture enemy tiles, but they claim neutral tiles—including sawmill D1—for free. Click D2.'],
+  ['Step 19 · One Step Closer to the Ram', 'Claim the empty tile E3 for 1 AP.'],
+  ['Step 20 · Remove Enemy Defense', 'To claim a fortified enemy tile, remove its defense first. This costs 1 AP per defense point. Click F3 (defense: 4).'],
+  ['Step 21 · Remove Enemy Ownership', 'The tile has no defense left. Click F3 again to remove the opponent’s ownership for 1 AP.'],
+  ['Step 22 · Claim Tile F3', 'Click the now-neutral tile F3 once more to claim it for 1 AP. It is right next to the relic.'],
+  ['Step 23 · Sawmill → Level I Base (10 Defense)', 'A sawmill ♣ becomes a Level I Base when its defense reaches 10; its defense is preserved. You have enough AP for ten fortifications. Select ×10 and click sawmill D1.'],
+  ['Step 24 · Claim the Ram Relic', 'Claim the Ram relic (⛨) on G3 for 1 AP. It removes all enemy defense for 1 AP.'],
+  ['Step 25 · Use the Ram', 'See the difference! Click enemy tile G4 (defense: 5). The Ram removes all of its defense in one hit for 1 AP.']
 ];
 
 const _origTutStepsRu = TUT_STEPS.map(s => ({ title: s.title, text: s.text }));
@@ -3967,13 +4002,13 @@ function trCommonMsg(txt) {
   if (!txt || curLang !== 'en') return txt;
   return String(txt)
     .replace(/^Ваш ход\./, 'Your turn.')
-    .replace(/^Первым ходит:/, 'First turn:')
+    .replace(/^Первым ходит:/, 'First to move:')
     .replace(/^Ход:/, 'Turn:')
     .replace(/Клетка захвачена\./, 'Tile claimed.')
-    .replace(/Клетка укреплена: защита (\d+)\./, 'Tile fortified: defense $1.')
+    .replace(/Клетка укреплена: защита (\d+)\./, 'Tile fortified. Defense: $1.')
     .replace(/Защита врага снижена до (\d+)\./, 'Enemy defense reduced to $1.')
-    .replace(/База улучшена до уровня ([IVX]+)\. Доход \+1\./, 'Base upgraded to Level $1. Income +1.')
-    .replace(/Клетка освобождена\. Нажмите ещё раз, чтобы захватить за 1\./, 'Tile cleared. Click again to claim for 1 AP.')
+    .replace(/База улучшена до уровня ([IVX]+)\. Доход \+1\./, 'Base upgraded to Level $1. Income increased by 1 AP.')
+    .replace(/Клетка освобождена\. Нажмите ещё раз, чтобы захватить за 1\./, 'Tile cleared. Click it again to claim it for 1 AP.')
     .replace(/Ресурсы закончились — ход переходит сопернику…/, 'Out of AP — passing turn…')
     .replace(/Не хватает ресурсов \(нужно (\d+)\)\./, 'Not enough AP (need $1).')
     .replace(/Недостаточно ресурсов\./, 'Not enough AP.')
@@ -3983,22 +4018,22 @@ function trCommonMsg(txt) {
     .replace(/Следуйте подсказкам обучения\./, 'Follow the tutorial prompts.')
     .replace(/Все шаги выполнены\./, 'All steps completed.')
     .replace(/Обучение пройдено!/, 'Tutorial complete!')
-    .replace(/Вы освоили основные механики upkeep и испытали Таран в деле\. Нажмите «Выйти», чтобы сыграть партию\./, 'You learned the core mechanics of upkeep and tried out the Ram. Click Exit to play a match.')
-    .replace(/Вы выбыли: у вас не осталось клеток\. Боты играют дальше до победы одного из них\./, 'You were eliminated: no tiles left. Bots continue playing.')
+    .replace(/Вы освоили основные механики upkeep и испытали Таран в деле\. Нажмите «Выйти», чтобы сыграть партию\./, 'You learned the core mechanics of Upkeep and tried out the Ram. Click Exit to play a match.')
+    .replace(/Вы выбыли: у вас не осталось клеток\. Боты играют дальше до победы одного из них\./, 'You have been eliminated. The bots will continue playing.')
     .replace(/Ресурс захвачен! \+1 в каждый следующий ход, пока клетка ваша\./, 'Sawmill claimed! +1 AP each turn while owned.')
     .replace(/База захвачена! Её доход добавится со следующего хода\./, 'Base claimed! Its income starts next turn.')
-    .replace(/Кирка освободила преграду \(0 Р\)\./, 'Pickaxe cleared the wall (0 AP).')
-    .replace(/Колба сработала! Лесопилка превращена в базу I уровня\./, 'Flask triggered! Sawmill turned into Base I.')
+    .replace(/Кирка освободила преграду \(0 Р\)\./, 'Pickaxe destroyed the wall (0 AP).')
+    .replace(/Колба сработала! Лесопилка превращена в базу I уровня\./, 'Flask activated! The sawmill became a Level I Base.')
     .replace(/База освобождена, её уровень снижен до ([IVX]+)\. Захватите её за 1\./, 'Base cleared, level lowered to $1. Claim it for 1 AP.')
-    .replace(/Отрезано и освобождено клеток: (\d+)\./, 'Disconnected & cleared tiles: $1.')
+    .replace(/Отрезано и освобождено клеток: (\d+)\./, '$1 tiles were disconnected and cleared.')
     .replace(/Реликвия «(.+?)» захвачена! \((.+?)\)/, 'Relic "$1" claimed! ($2)')
-    .replace(/База ([A-Z0-9]+) разделена: на ([A-Z0-9]+) построена база I \(уровень V и защита сохранены\)\./, 'Base $1 split: Base I built at $2 (Lv. V and defense kept).')
+    .replace(/База ([A-Z0-9]+) разделена: на ([A-Z0-9]+) построена база I \(уровень V и защита сохранены\)\./, "Base $1 split: a Level I Base was created at $2 (the original base's level and defense were preserved).")
     .replace(/^Победа! Вся сетка ваша\.$/, 'Victory! The entire board is yours.')
     .replace(/^Победа!$/, 'Victory!')
     .replace(/^Игра окончена$/, 'Game Over')
     .replace(/^Ничья!$/, 'Draw!')
-    .replace(/Лимит (\d+) раундов! Побеждает (.+?) \((\d+) кл\.\)\./, 'Round limit ($1)! $2 wins ($3 tiles).')
-    .replace(/Лимит (\d+) раундов! Ничья: (.+?) \((\d+) кл\.\)\./, 'Round limit ($1)! Draw: $2 ($3 tiles).')
+    .replace(/Лимит (\d+) раундов! Побеждает (.+?) \((\d+) кл\.\)\./, 'Round limit reached ($1). $2 wins ($3 tiles).')
+    .replace(/Лимит (\d+) раундов! Ничья: (.+?) \((\d+) кл\.\)\./, 'Round limit reached ($1). The game is a draw: $2 ($3 tiles).')
     .replace(/Игра окончена: победил (.+?)!/, 'Game over: $1 wins!')
     .replace(/Игра окончена: (.+?) занял всю сетку!/, 'Game over: $1 captured the entire board!')
     .replace(/(.+?) победил!/, '$1 wins!')
@@ -4009,6 +4044,22 @@ function trCommonMsg(txt) {
     .replace(/(^|[^а-яё])фиолетовый(?=$|[^а-яё])/gi, '$1Purple')
     .replace(/(^|[^а-яё])бирюзовый(?=$|[^а-яё])/gi, '$1Teal')
     .replace(/(^|[^а-яё])коричневый(?=$|[^а-яё])/gi, '$1Brown')
+    .replace(/Вы выбыли\. Наблюдение за игрой ботов\./, 'You were eliminated. Spectating bots.')
+    .replace(/У вас не осталось баз — доход только с территории и ♣\./, 'You have no bases left. You now earn AP only from tiles and sawmills ♣.')
+    .replace(/Ваша стартовая база потеряна\./, 'Your starting base was lost.')
+    .replace(/потеряна связь с базой\/♣ \((.+?) стали ничейными\)/, 'lost connection to base/♣ ($1 cleared)')
+    .replace(/новые базы I готовы \((.+?)\)/, 'new Level I Bases ready ($1)')
+    .replace(/захвачена область ([A-Z0-9]+)/, 'enclosed region captured at $1')
+    .replace(/захвачена база ([A-Z0-9]+) \(ур\. ([IVX]+)\)/, 'claimed base $1 (Lv. $2)')
+    .replace(/захвачен ресурс ♣ ([A-Z0-9]+)/, 'claimed sawmill ♣ $1')
+    .replace(/захват ([A-Z0-9]+)/, 'claimed $1')
+    .replace(/укрепление ([A-Z0-9]+) \(защита (\d+)\)/, 'fortified $1 (defense: $2)')
+    .replace(/защита ([A-Z0-9]+) снижена до (\d+)/, 'reduced defense at $1 to $2')
+    .replace(/кирка сломала стену ([A-Z0-9]+)/, 'Pickaxe destroyed wall $1')
+    .replace(/колба превратила ♣ ([A-Z0-9]+) в базу I/, 'Flask turned sawmill ♣ $1 into a Level I Base')
+    .replace(/лесопилка ([A-Z0-9]+) \(10 защиты\) стала базой I/, 'sawmill $1 (10 defense) became a Level I Base')
+    .replace(/^Комната (.+) не найдена\.$/, 'Room $1 was not found.')
+    .replace(/\(отн\./g, '(rel.')
     .replace(/(^|[^а-яё])розовый(?=$|[^а-яё])/gi, '$1Pink');
 }
 
@@ -4044,7 +4095,17 @@ function applyLang(lang) {
   if (zOut) zOut.title = curLang === 'en' ? 'Zoom out' : 'Отдалить';
   if (zIn) zIn.title = curLang === 'en' ? 'Zoom in' : 'Приблизить';
   const classicBtn = typeof document.querySelector === 'function' ? document.querySelector('#mode-bar .mode-btn[data-mode="classic"]') : null;
-  if (classicBtn) classicBtn.title = curLang === 'en' ? 'Classic single-tile click' : 'Классический клик по одной клетке';
+  if (classicBtn) classicBtn.title = curLang === 'en' ? 'Single-Tile Click' : 'Классический клик по одной клетке';
+  const _ariaMap = [
+    ['relic-bar', 'Реликвии', 'Relics'],
+    ['zoom-bar', 'Масштаб сетки', 'Board Zoom'],
+    ['mult-bar', 'Ресурсов за клик', 'AP per Click'],
+    ['mode-bar', 'Режим клика', 'Click Mode']
+  ];
+  for (const [id, ru, en] of _ariaMap) {
+    const el = document.getElementById(id);
+    if (el && el.setAttribute) el.setAttribute('aria-label', curLang === 'en' ? en : ru);
+  }
 
   // Текстовые метки и заголовки в меню / лобби (ТОЛЬКО листовые элементы без вложенных input/#cols!)
   document.querySelectorAll('label > span, label[for], h2, .opt > span:first-child, .log-head > span:first-child, .log-empty, .net-note, #net-code-lbl').forEach(el => {
@@ -4105,6 +4166,8 @@ function applyLang(lang) {
 
   // Перерисовываем текущий экран
   if (typeof syncToolButtons === 'function') syncToolButtons();
+  const ncEl = document.getElementById('menu-net-create');
+  if (ncEl && ncEl.style && ncEl.style.display !== 'none' && !netMode && typeof buildNetSlots === 'function') buildNetSlots();
   if (typeof tutActive !== 'undefined' && tutActive && typeof renderTutorial === 'function') renderTutorial();
   else if (typeof cells !== 'undefined' && cells.length && !netMode) render();
 }
