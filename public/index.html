@@ -88,11 +88,13 @@
 }
 
 /* Базовая типографика и центрирование макета */
-html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-body{position:relative;overflow-x:hidden}
+html{background:var(--bg);min-height:100%}
+html,body{margin:0;color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+body{position:relative;min-height:100vh;background:transparent;overflow-x:hidden}
+main{position:relative;z-index:1}
 /* Фоновая плитка в стиле игрового поля, повёрнутая на 25° вправо (легко откатить одним блоком) */
 body::before{
-  content:"";position:fixed;inset:-45vmax;z-index:-1;pointer-events:none;
+  content:"";position:fixed;inset:-45vmax;z-index:0;pointer-events:none;
   background-image:url("bg-tile.png");background-repeat:repeat;background-size:640px 640px;
   transform:rotate(25deg);
   filter:invert(1);opacity:.22;
